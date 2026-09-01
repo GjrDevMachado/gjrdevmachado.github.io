@@ -1645,6 +1645,9 @@
                 <button id="gerar-comprovante-orcamentos-btn" class="bg-green-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-green-700 transition disabled:opacity-50 disabled:cursor-not-allowed" disabled>
                     <i class="fas fa-file-image mr-1"></i> Gerar Comprovante(s) PNG
                 </button>
+                <button id="gerar-relatorio-margem-btn" class="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-blue-700 transition disabled:opacity-50 disabled:cursor-not-allowed" disabled>
+                    <i class="fas fa-chart-line mr-1"></i> Baixar Relatório de Margem
+                </button>
             </div>
             <div id="historico-orcamentos-summary" class="grid grid-cols-2 md:grid-cols-5 gap-3 mb-4"></div>
             <div id="historico-orcamentos-list" class="flex-grow overflow-y-auto"></div>
@@ -1663,10 +1666,13 @@
     </div>
 
     <div id="modal-selecionar-cliente-orcamento" class="fixed inset-0 hidden items-center justify-center modal-backdrop">
-        <div class="modal w-full max-w-sm rounded-lg shadow-xl p-6 bg-[var(--bg-primary)]">
-            <h3 class="text-xl font-bold mb-4">Selecionar Cliente</h3>
-            <p class="text-sm text-[var(--text-secondary)] mb-3">Escolha o cliente para o comprovante de orçamento:</p>
-            <select id="select-cliente-comprovante" class="w-full border rounded p-2 bg-[var(--bg-secondary)] mb-4"></select>
+        <div class="modal w-full max-w-md rounded-lg shadow-xl p-6 bg-[var(--bg-primary)]">
+            <h3 class="text-xl font-bold mb-2">Gerar Comprovante de Orçamento</h3>
+            <p class="text-sm text-[var(--text-secondary)] mb-3">Defina a quantidade de cada produto e escolha o cliente:</p>
+            <div id="comprovante-produtos-quantidades" class="max-h-56 overflow-y-auto mb-4 border rounded p-2 bg-[var(--bg-tertiary)]"></div>
+            <label class="text-sm font-medium">Cliente</label>
+            <select id="select-cliente-comprovante" class="w-full border rounded p-2 bg-[var(--bg-secondary)] mb-1"></select>
+            <p class="text-xs text-[var(--text-tertiary)] mb-4">Kits terão quantidade fixa em 1.</p>
             <div class="flex justify-end gap-3">
                 <button class="close-modal-btn px-4 py-2 rounded bg-gray-300 text-gray-800">Cancelar</button>
                 <button id="confirmar-cliente-comprovante-btn" class="px-4 py-2 rounded bg-green-600 text-white font-bold hover:bg-green-700">Confirmar</button>

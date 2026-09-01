@@ -2208,7 +2208,34 @@ function openModal(modalId) {
                 select.innerHTML += `<option value="${c.name}">${c.name}</option>`;
             });
         }
+        renderComprovanteProdutoQuintidades();
     }
+}
+
+function renderComprovanteProdutoQuintidades() {
+    const container = document.getElementById('comprovante-produtos-quantidades');
+    if (!container) return;
+    const list = _budgetComprovanteList;
+    if (!list || list.length === 0) {
+        container.innerHTML = '<p class="text-sm text-[var(--text-secondary)]">Nenhum orçamento selecionado.</p>';
+        return;
+    }
+    container.innerHTML = list.map((b, idx) => {
+        const isKit = b.isKit || (b.produto || '').startsWith('KIT - ');
+        const qtdDefault = isKit ? 1 : (b.quantidade || 1);
+        const valorUnit = b.precoFinal / (isKit ? 1 : (b.quantidade || 1));
+        return `
+            <div class="flex items-center gap-2 py-1.5 border-b border-[var(--border-color)] last:border-b-0">
+                <span class="flex-1 text-sm truncate">${b.produto}${isKit ? ' <span class="text-xs bg-yellow-200 text-yellow-800 px-1.5 py-0.5 rounded font-bold">KIT</span>' : ''}</span>
+                <span class="text-xs text-[var(--text-secondary)] whitespace-nowrap">${formatCurrency(valorUnit)}/un</span>
+                <label class="flex items-center gap-1 text-xs text-[var(--text-secondary)]">
+                    Qtd:
+                    <input type="number" min="1" value="${qtdDefault}" ${isKit ? 'disabled' : ''}
+                        data-comprovante-qtd="${idx}"
+                        class="comprovante-qtd-input w-16 border rounded p-1 bg-[var(--bg-secondary)] text-sm text-right">
+                </label>
+            </div>`;
+    }).join('');
 }
 
 function closeModal(modalId) { const modal = typeof modalId === 'string' ? document.getElementById(modalId) : modalId; if (modal) { modal.classList.add('hidden'); modal.classList.remove('flex'); } if (modalId === 'modal-servico') { const f = document.getElementById('servico-form'); if (f) f.elements.servicoId.value = ''; } else if (modalId === 'modal-servico-transacao') { const f = document.getElementById('servico-transacao-form'); if (f) f.elements.transacaoId.value = ''; } else if (modalId === 'modal-produto-cadastro') { const f = document.getElementById('produto-form'); if (f) f.elements.produtoId.value = ''; } else if (modalId === 'modal-produto-transacao') { const f = document.getElementById('produto-transacao-form'); if (f) f.elements.transacaoId.value = ''; } if (modalId === 'modal-relatorios') { switchView('dashboard-view'); renderDashboard(); } }
@@ -7782,8 +7809,6 @@ function renderHistoricoOrcamentos() {
     const container = document.getElementById('historico-orcamentos-list');
     const summaryDiv = document.getElementById('historico-orcamentos-summary');
     if (!container) return;
-    selectedOrcamentos.clear();
-    updateSelectedOrcamentosCount();
 
     populateHistoricoMonthYear();
 
@@ -7829,6 +7854,9 @@ function renderHistoricoOrcamentos() {
     if (filtered.length === 0) {
         container.innerHTML = '<p class="text-center text-gray-500 py-8">Nenhum orçamento encontrado.</p>';
         if (summaryDiv) summaryDiv.innerHTML = '';
+        const selectAllGlobal = document.getElementById('select-all-orcamentos');
+        if (selectAllGlobal) selectAllGlobal.checked = false;
+        updateSelectedOrcamentosCount();
         return;
     }
 
@@ -7836,9 +7864,11 @@ function renderHistoricoOrcamentos() {
     const totalVenda = filtered.reduce((s, b) => s + b.precoFinal, 0);
     const totalLucro = filtered.reduce((s, b) => s + b.lucro, 0);
 
+    const allPageSelected = filtered.length > 0 && filtered.every(b => selectedOrcamentos.has(b.id));
+
     let html = `<table class="w-full text-left text-sm">
         <thead class="sticky top-0 bg-[var(--bg-primary)] z-10"><tr class="border-b text-[var(--text-secondary)]">
-            <th class="p-2 text-center whitespace-nowrap w-10"><input type="checkbox" id="select-all-page-orcamentos" class="w-4 h-4 text-[var(--primary-600)] border-gray-300 rounded focus:ring-[var(--primary-500)]"></th>
+            <th class="p-2 text-center whitespace-nowrap w-10"><input type="checkbox" id="select-all-page-orcamentos" ${allPageSelected ? 'checked' : ''} class="w-4 h-4 text-[var(--primary-600)] border-gray-300 rounded focus:ring-[var(--primary-500)]"></th>
             <th class="p-2 whitespace-nowrap">Data</th>
             <th class="p-2 whitespace-nowrap">Cliente</th>
             <th class="p-2 whitespace-nowrap">Produto</th>
@@ -7912,6 +7942,10 @@ function renderHistoricoOrcamentos() {
         </tfoot></table>`;
     container.innerHTML = html;
     if (summaryDiv) summaryDiv.innerHTML = '';
+
+    const selectAllGlobal = document.getElementById('select-all-orcamentos');
+    if (selectAllGlobal) selectAllGlobal.checked = allPageSelected;
+    updateSelectedOrcamentosCount();
 }
 
 function viewOrcamentoDetails(id) {
@@ -8329,6 +8363,7 @@ function addOrcamentoEventListeners() {
     });
 
     o('gerar-comprovante-orcamentos-btn', 'click', generateBudgetComprovante);
+    o('gerar-relatorio-margem-btn', 'click', generateMargemReport);
     o('confirmar-cliente-comprovante-btn', 'click', confirmarClienteEProceed);
 
     o('historico-search-input', 'input', renderHistoricoOrcamentos);
@@ -8532,8 +8567,10 @@ function updateSelectedOrcamentosCount() {
     const count = selectedOrcamentos.size;
     const countEl = document.getElementById('selected-count-orcamentos');
     const btn = document.getElementById('gerar-comprovante-orcamentos-btn');
+    const relBtn = document.getElementById('gerar-relatorio-margem-btn');
     if (countEl) countEl.textContent = `${count} selecionado${count !== 1 ? 's' : ''}`;
     if (btn) btn.disabled = count === 0;
+    if (relBtn) relBtn.disabled = count === 0;
 }
 
 let _budgetComprovanteList = [];
@@ -8552,6 +8589,113 @@ function generateBudgetComprovante() {
     openModal('modal-selecionar-cliente-orcamento');
 }
 
+function generateMargemReport() {
+    if (selectedOrcamentos.size === 0) {
+        showToast('Selecione pelo menos um orçamento.', 'error');
+        return;
+    }
+    const selected = savedBudgets.filter(b => selectedOrcamentos.has(b.id));
+    if (selected.length === 0) {
+        showToast('Orçamentos selecionados não encontrados.', 'error');
+        return;
+    }
+
+    toggleLoading(true);
+
+    const rowsHtml = selected.map(b => {
+        const qtd = b.quantidade || 1;
+        const custoMarketplace = isMarketplaceMode(b.modoCalculo) ? ((b.precoFinal * (b.taxa || 0) / 100) + (b.taxaFixa || 0)) : 0;
+        const custoComTaxa = b.custoTotal + custoMarketplace;
+        const lucroUnit = b.lucro / qtd;
+        const custoUnit = custoComTaxa / qtd;
+        const vendaUnit = b.precoFinal / qtd;
+        const margemPct = vendaUnit > 0 ? (lucroUnit / vendaUnit) * 100 : 0;
+        const descontoMaxPct = vendaUnit > 0 ? (lucroUnit / vendaUnit) * 100 : 0;
+        const descontoMaxValor = (vendaUnit * descontoMaxPct) / 100;
+        const breakEvenPct = vendaUnit > 0 ? ((vendaUnit - custoUnit) / vendaUnit) * 100 : 0;
+        return `
+            <tr style="border-bottom:1px solid #eee;">
+                <td style="padding:8px 10px;font-size:12px;min-width:160px;">${b.produto || '—'}</td>
+                <td style="padding:8px 10px;font-size:12px;text-align:center;">${new Date(b.date + 'T00:00:00').toLocaleDateString('pt-BR')}</td>
+                <td style="padding:8px 10px;font-size:12px;text-align:right;">${formatCurrency(vendaUnit)}</td>
+                <td style="padding:8px 10px;font-size:12px;text-align:right;">${formatCurrency(custoUnit)}</td>
+                <td style="padding:8px 10px;font-size:12px;text-align:right;">${formatCurrency(lucroUnit)}</td>
+                <td style="padding:8px 10px;font-size:12px;text-align:right;color:#b45309;">${descontoMaxPct.toFixed(1)}%</td>
+                <td style="padding:8px 10px;font-size:12px;text-align:right;color:#b45309;">${formatCurrency(descontoMaxValor)}</td>
+                <td style="padding:8px 10px;font-size:12px;text-align:right;">${margemPct.toFixed(1)}%</td>
+                <td style="padding:8px 10px;font-size:12px;text-align:right;">${breakEvenPct.toFixed(1)}%</td>
+            </tr>`;
+    }).join('');
+
+    const logoSrc = localStorage.getItem('companyLogo');
+    const reportHTML = `
+        <div style="width:760px;padding:28px;background:#fff;font-family:Arial,Helvetica,sans-serif;color:#111;">
+            ${logoSrc ? `<div style="text-align:center;margin-bottom:12px;"><img src="${logoSrc}" style="max-width:140px;max-height:60px;display:inline-block;"></div>` : ''}
+            <div style="text-align:center;font-size:17px;font-weight:700;text-transform:uppercase;letter-spacing:1px;">Relatório de Margem & Desconto</div>
+            <div style="text-align:center;font-size:12px;color:#666;margin-top:4px;">Gerado em ${new Date().toLocaleDateString('pt-BR')} às ${new Date().toLocaleTimeString('pt-BR')} — ${selected.length} produto(s)</div>
+            <table style="width:100%;border-collapse:collapse;margin-top:16px;">
+                <thead>
+                    <tr style="background:#f3f4f6;">
+                        <th style="padding:8px 10px;font-size:11px;text-align:left;text-transform:uppercase;color:#666;">Produto</th>
+                        <th style="padding:8px 10px;font-size:11px;text-align:center;text-transform:uppercase;color:#666;">Data</th>
+                        <th style="padding:8px 10px;font-size:11px;text-align:right;text-transform:uppercase;color:#666;">Venda Unit</th>
+                        <th style="padding:8px 10px;font-size:11px;text-align:right;text-transform:uppercase;color:#666;">Custo Unit</th>
+                        <th style="padding:8px 10px;font-size:11px;text-align:right;text-transform:uppercase;color:#666;">Lucro Unit</th>
+                        <th style="padding:8px 10px;font-size:11px;text-align:right;text-transform:uppercase;color:#b45309;">Desconto Máx %</th>
+                        <th style="padding:8px 10px;font-size:11px;text-align:right;text-transform:uppercase;color:#b45309;">Desconto Máx R$</th>
+                        <th style="padding:8px 10px;font-size:11px;text-align:right;text-transform:uppercase;color:#666;">Margem %</th>
+                        <th style="padding:8px 10px;font-size:11px;text-align:right;text-transform:uppercase;color:#666;">Break-even %</th>
+                    </tr>
+                </thead>
+                <tbody>${rowsHtml}</tbody>
+            </table>
+            <div style="font-size:11px;color:#888;margin-top:16px;border-top:1px dashed #ccc;padding-top:12px;">
+                <strong>Desconto Máx %</strong>: maior desconto (sobre a venda) mantendo lucro = 0.&nbsp;&nbsp;<strong>Break-even %</strong>: margem mínima de desconto onde o preço se iguala ao custo.
+            </div>
+        </div>
+    `;
+
+    const tempDiv = document.createElement('div');
+    tempDiv.style.cssText = 'position:fixed;top:0;left:-9999px;z-index:99999;';
+    tempDiv.innerHTML = reportHTML;
+    document.body.appendChild(tempDiv);
+
+    const img = tempDiv.querySelector('img');
+    const render = () => {
+        html2canvas(tempDiv.firstElementChild, {
+            scale: 2,
+            backgroundColor: '#ffffff',
+            useCORS: true,
+            allowTaint: true,
+            logging: false
+        }).then(canvas => {
+            const link = document.createElement('a');
+            link.download = `relatorio-margem-${Date.now()}.png`;
+            link.href = canvas.toDataURL('image/png');
+            link.style.display = 'none';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            showToast('Relatório de margem gerado com sucesso!', 'success');
+        }).catch(err => {
+            console.error('Erro ao gerar relatório:', err);
+            showToast('Erro ao gerar relatório.', 'error');
+        }).finally(() => {
+            document.body.removeChild(tempDiv);
+            toggleLoading(false);
+        });
+    };
+
+    if (img) {
+        let done = false;
+        const start = () => { if (!done) { done = true; render(); } };
+        img.onload = start; img.onerror = start;
+        if (img.complete) start();
+    } else {
+        render();
+    }
+}
+
 function confirmarClienteEProceed() {
     const select = document.getElementById('select-cliente-comprovante');
     const clienteName = select?.value || '';
@@ -8563,18 +8707,29 @@ function confirmarClienteEProceed() {
     toggleLoading(true);
 
     const logoImg = localStorage.getItem('companyLogo');
-    const itemsHtml = _budgetComprovanteList.map(b => `
+    let totalGeral = 0;
+    const itemsHtml = _budgetComprovanteList.map((b, idx) => {
+        const isKit = b.isKit || (b.produto || '').startsWith('KIT - ');
+        const qtdBase = isKit ? 1 : (b.quantidade || 1);
+        const qtdInput = document.querySelector(`.comprovante-qtd-input[data-comprovante-qtd="${idx}"]`);
+        const qtd = qtdInput ? (parseInt(qtdInput.value) || 1) : qtdBase;
+        const valorUnit = isKit ? b.precoFinal : (b.precoFinal / qtdBase);
+        const valorTotal = valorUnit * qtd;
+        totalGeral += valorTotal;
+        return `
         <div style="display:flex;justify-content:space-between;font-size:14px;padding:8px 0;border-bottom:1px solid #eee;">
-            <span>${b.produto}</span>
-            <span style="font-weight:600;">${formatCurrency(b.precoFinal)}</span>
-        </div>
-    `).join('');
-
-    const totalGeral = _budgetComprovanteList.reduce((s, b) => s + b.precoFinal, 0);
+            <span>${b.produto}${!isKit && qtd > 0 ? ` <span style="color:#666;font-size:11px;">(x${qtd})</span>` : ''}</span>
+            <div style="text-align:right;">
+                <span style="font-weight:600;">${formatCurrency(valorTotal)}</span>
+                ${!isKit ? `<div style="font-size:11px;color:#888;">${formatCurrency(valorUnit)}/un</div>` : ''}
+            </div>
+        </div>`;
+    }).join('');
 
     const receiptHTML = `
         <div style="width:380px;padding:32px 24px;background:#fff;font-family:Arial,sans-serif;color:#000;">
-            ${logoImg ? `<div style="text-align:center;"><img src="${logoImg}" style="max-width:140px;max-height:70px;margin:0 auto 20px;display:block;"></div>` : ''}
+            ${logoImg ? `<div style="text-align:center;"><img src="${logoImg}" style="max-width:140px;max-height:70px;margin:0 auto 12px;display:block;"></div>` : ''}
+            <div style="text-align:center;font-size:12px;color:#555;margin-bottom:18px;">CNPJ: 58.968.179/0001-55</div>
             <div style="text-align:center;font-size:16px;font-weight:700;margin-bottom:20px;border-bottom:2px dashed #ccc;padding-bottom:12px;">COMPROVANTE DE ORÇAMENTO</div>
             <p style="font-size:13px;margin:4px 0 16px;"><strong>Cliente:</strong> ${clienteName}</p>
             ${itemsHtml}

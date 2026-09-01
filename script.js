@@ -2677,7 +2677,45 @@ function openReceivePaymentModal(transactionId) {
         amountInput.value = sale.amount.toFixed(2);
         amountInput.max = sale.amount;
     }
+    const receivedInput = document.getElementById('receive-payment-received');
+    const feeInput = document.getElementById('receive-payment-fee');
+    receivedInput.value = amountInput ? amountInput.value.replace('.', ',') : '';
+    feeInput.value = '0,00';
+    updateReceiveCardFields();
     openModal('modal-receber-pagamento');
+}
+
+function updateReceiveCardFields() {
+    const methodSelect = document.getElementById('receive-payment-method');
+    const amountInput = document.getElementById('receive-payment-amount');
+    const receivedInput = document.getElementById('receive-payment-received');
+    const feeInput = document.getElementById('receive-payment-fee');
+    const isCard = isCardMethod(methodSelect.value);
+    document.getElementById('receive-installments-group').classList.toggle('hidden', !isCard);
+    document.getElementById('receive-taxa-group').classList.toggle('hidden', !isCard);
+    document.getElementById('receive-taxa-fee-group').classList.toggle('hidden', !isCard);
+
+    const parseVal = el => parseFloat(el.value.replace(',', '.')) || 0;
+    const fmtVal = v => v.toFixed(2).replace('.', ',');
+    const syncFromReceived = () => {
+        const amt = parseVal(amountInput);
+        const received = parseVal(receivedInput);
+        feeInput.value = fmtVal(Math.max(0, amt - received));
+    };
+    const syncFromTaxa = () => {
+        const amt = parseVal(amountInput);
+        const taxa = Math.max(0, parseVal(feeInput));
+        receivedInput.value = fmtVal(Math.max(0, amt - taxa));
+    };
+    receivedInput.oninput = syncFromReceived;
+    feeInput.oninput = syncFromTaxa;
+
+    if (!isCard) {
+        receivedInput.value = '0,00';
+        feeInput.value = '0,00';
+    } else if (parseVal(amountInput) > 0 && parseVal(receivedInput) === 0 && feeInput.value.replace(',', '.') === '0.00') {
+        receivedInput.value = amountInput.value.replace('.', ',');
+    }
 }
 
 async function handleReceivedPayment(e) {
@@ -2702,7 +2740,17 @@ async function handleReceivedPayment(e) {
     try {
         const novoMetodo = form.elements.paymentMethod.value;
         const novasParcelas = novoMetodo === 'Cartão de Crédito' ? parseInt(form.elements.paymentInstallments.value) : 1;
-        const methodsStr = JSON.stringify([{ method: novoMetodo, amount: valorRecebido, installments: novasParcelas }]);
+        let received = valorRecebido;
+        let fee = 0;
+        if (isCardMethod(novoMetodo)) {
+            const receivedInput = form.elements.paymentReceived;
+            const feeInput = form.elements.paymentFee;
+            const feeVal = feeInput ? Math.max(0, parseFloat(feeInput.value.replace(',', '.')) || 0) : 0;
+            received = Math.max(0, valorRecebido - feeVal);
+            fee = Math.max(0, valorRecebido - received);
+        }
+        const feePct = valorRecebido > 0 ? ((fee / valorRecebido) * 100) : 0;
+        const methodsStr = JSON.stringify([{ method: novoMetodo, amount: valorRecebido, installments: novasParcelas, received, fee, feePct }]);
         const novoSaldo = sale.amount - valorRecebido;
         const isQuitado = novoSaldo <= 0.005;
 
@@ -5314,7 +5362,7 @@ safeAddListener('produto-form', 'submit', function(e) {
         addPaymentMethodRow('Pix', 0);
     });
     
-    safeAddListener('receive-payment-method', 'change', function() { document.getElementById('receive-installments-group').classList.toggle('hidden', this.value !== 'Cartão de Crédito'); });
+    safeAddListener('receive-payment-method', 'change', function() { updateReceiveCardFields(); });
     safeAddListener('edit-sale-method', 'change', function() { document.getElementById('edit-installments-group').classList.toggle('hidden', this.value !== 'Cartão de Crédito'); });
     safeAddListener('process-unpaid-sale-btn', 'click', processSaleAsUnpaid);
     safeAddListener('apply-general-discount-btn', 'click', () => openDiscountModal());

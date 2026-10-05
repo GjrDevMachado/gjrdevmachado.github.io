@@ -1594,6 +1594,7 @@ function generateClientSideSalesReport() {
             reportProduct.totalSold += item.quantity;
             reportProduct.salesDetails.push({
                 customerName: customerName,
+                transactionId: transaction.id,
                 quantity: item.quantity,
                 date: new Date(transaction.date).toLocaleDateString('pt-BR'),
                 totalValue: itemTotal,
@@ -1670,6 +1671,7 @@ function displayProductSalesReport(productId, customerFilter = '') {
                         <th class="p-2 text-right">Valor Bruto</th>
                         <th class="p-2 text-right">Descontos</th>
                         <th class="p-2 text-right">Valor Final</th>
+                        <th class="p-2 text-center">Ações</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -1684,6 +1686,9 @@ function displayProductSalesReport(productId, customerFilter = '') {
                 <td class="p-2 text-right">${formatCurrency(sale.totalValue)}</td>
                 <td class="p-2 text-right text-red-500">${sale.discountValue > 0 ? `-${formatCurrency(sale.discountValue)}` : formatCurrency(0)}</td>
                 <td class="p-2 text-right font-semibold">${formatCurrency(sale.finalValue)}</td>
+                <td class="p-2 text-center">
+                    <button data-id="${sale.transactionId || sale.id}" class="edit-sale-btn text-xs text-purple-600 hover:underline">Editar</button>
+                </td>
             </tr>
         `;
     });
@@ -2100,9 +2105,20 @@ function deleteTransaction(transactionId) {
         try {
             const { error } = await supabaseClient.from('transacoes').delete().eq('id', transactionId);
             if (error) throw error;
-            
+
+            const { error: itensError } = await supabaseClient.from('itens_transacao').delete().eq('transacao_id', transactionId);
+            if (itensError) console.error('Erro ao excluir itens da venda:', itensError);
+
+            const sale = transactions.find(t => t.id === transactionId);
+            if (sale && sale.status !== 'Não Pago' && !sale.reversed) {
+                cashBalance -= sale.amount;
+                saveData();
+            }
+
+            const clienteModal = document.getElementById('modal-cliente-detalhes');
+            if (clienteModal && !clienteModal.classList.contains('hidden')) closeModal('modal-cliente-detalhes');
+
             showToast('Venda excluída com sucesso.', 'success');
-            closeModal('modal-cliente-detalhes');
             await loadDataFromSupabase();
         } catch (error) {
             showToast("Erro ao excluir no banco.", "error");
@@ -3108,12 +3124,11 @@ function renderTransactionList(container, transactionList, serviceList, productL
             }
 
             actionsHtml = `<button data-id="${t.id}" class="open-sale-details-btn text-xs text-blue-600 hover:underline mr-2">Detalhes</button>`;
-            if (!t.reversed) {
-                actionsHtml += `<button data-id="${t.id}" class="cancel-sale-btn text-xs text-yellow-600 hover:underline mr-2">Estornar</button>`;
-            } else {
+            if (t.reversed) {
                 actionsHtml += `<span class="text-xs text-gray-400 mr-2">Estornada</span>`;
             }
-            actionsHtml += `<button data-id="${t.id}" class="edit-sale-btn text-xs text-purple-600 hover:underline">Editar</button>`;
+            actionsHtml += `<button data-id="${t.id}" class="edit-sale-btn text-xs text-purple-600 hover:underline mr-2">Editar</button>`;
+            actionsHtml += `<button data-id="${t.id}" class="delete-sale-btn text-xs text-red-600 hover:underline">Excluir</button>`;
             if (t.status === 'Não Pago') {
                 paymentInfo = ` &middot; <span class="font-bold">NÃO PAGO</span>`;
                 rowClass = 'bg-red-50 text-red-800';
@@ -3512,6 +3527,22 @@ function openEditSaleModal(transactionId) {
     const form = document.getElementById('edit-sale-form');
     form.elements.transactionId.value = sale.id;
     document.getElementById('edit-sale-total').textContent = formatCurrency(sale.amount);
+
+    const customerSelect = form.elements.saleCustomer;
+    customerSelect.innerHTML = '<option value="">Nenhum cliente selecionado</option>';
+    [...customers].sort((a, b) => (a.name || '').localeCompare(b.name || '')).forEach(c => {
+        customerSelect.innerHTML += `<option value="${c.id}">${c.name}</option>`;
+    });
+    const saleCustomerId = sale.customerId != null ? String(sale.customerId) : '';
+    const customerExists = [...customerSelect.options].some(o => o.value === saleCustomerId);
+    customerSelect.value = customerExists ? saleCustomerId : '';
+
+    const saleDateInput = form.elements.saleDate;
+    const saleDate = new Date(sale.date);
+    const pad = (n) => String(n).padStart(2, '0');
+    saleDateInput.value = isNaN(saleDate.getTime()) ? '' :
+        `${saleDate.getFullYear()}-${pad(saleDate.getMonth() + 1)}-${pad(saleDate.getDate())}T${pad(saleDate.getHours())}:${pad(saleDate.getMinutes())}`;
+
     form.elements.saleStatus.value = sale.status;
     const methodDisplay = formatPaymentMethods(sale.method, sale.installments);
     const parsed = parsePaymentMethods(sale.method);
@@ -3544,9 +3575,21 @@ async function handleEditSale(e) {
         const newInstallments = parseInt(form.elements.paymentInstallments.value) || 1;
         const methodsStr = JSON.stringify([{ method: newMethod, amount: sale.amount, installments: newInstallments }]);
 
+        const newCustomerValue = form.elements.saleCustomer.value;
+        const newCustomerId = newCustomerValue ? parseInt(newCustomerValue) : null;
+
+        const dateValue = form.elements.saleDate.value;
+        const parsedDate = dateValue ? new Date(dateValue) : null;
+        const newSaleDate = (parsedDate && !isNaN(parsedDate.getTime())) ? localISOString(parsedDate) : localISOString(new Date(sale.date));
+
+        const updateFields = { status: newStatus, metodo_pagamento: methodsStr, parcelas: newInstallments, data_venda: newSaleDate };
+        if (newCustomerId !== null) {
+            updateFields.cliente_id = newCustomerId;
+        }
+
         const { error } = await supabaseClient
             .from('transacoes')
-            .update({ status: newStatus, metodo_pagamento: methodsStr, parcelas: newInstallments })
+            .update(updateFields)
             .eq('id', transactionId);
 
         if (error) throw error;

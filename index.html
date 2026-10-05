@@ -1477,6 +1477,14 @@
                <form id="edit-sale-form" class="space-y-4">
                 <input type="hidden" name="transactionId">
                 <div>
+                    <label for="edit-sale-date">Data da Venda</label>
+                    <input type="datetime-local" id="edit-sale-date" name="saleDate" class="w-full border rounded p-2 mt-1 bg-[var(--bg-secondary)]">
+                </div>
+                <div>
+                    <label for="edit-sale-customer">Cliente</label>
+                    <select id="edit-sale-customer" name="saleCustomer" class="w-full border rounded p-2 mt-1 bg-[var(--bg-secondary)]"></select>
+                </div>
+                <div>
                     <label>Status</label>
                     <select name="saleStatus" class="w-full border rounded p-2 mt-1 bg-[var(--bg-secondary)]">
                         <option value="Pago">Pago</option>

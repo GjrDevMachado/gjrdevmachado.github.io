@@ -33,6 +33,7 @@ let reportFilters = {
 let confirmCallback = null;
 let areEventListenersAdded = false;
 let productSalesReportData = null;
+let pendingImportSales = null;
 
 // --- MÓDULO DE SERVIÇOS ---
 let serviceCategories = [];
@@ -1390,13 +1391,29 @@ function renderSalesByCustomerReport(period = currentReportPeriod, month, year) 
         return acc;
     }, {});
 
+    const { startDate: custStart, endDate: custEnd } = getReportDateRange(period, month, year);
+    const resaleSalesForCustomer = productTransactions.filter(pt =>
+        pt.tipo === 'venda' && pt.date >= custStart.getTime() && pt.date <= custEnd.getTime()
+    );
+    if (resaleSalesForCustomer.length > 0) {
+        const resaleTotal = resaleSalesForCustomer.reduce((s, pt) => s + (parseFloat(pt.valor) || 0), 0);
+        salesByCustomer['revenda'] = {
+            paid: resaleTotal,
+            unpaid: 0,
+            total: resaleTotal,
+            count: resaleSalesForCustomer.length,
+            customerName: 'Revenda (Produtos)'
+        };
+    }
+
     let tableHtml = `<table class="w-full text-left mt-4"><thead><tr class="border-b"><th class="p-2">Cliente</th><th class="text-right">Total Comprado</th><th class="text-right">Total Pago</th><th class="text-right">Total Devido</th><th class="text-center">Nº de Vendas</th></tr></thead><tbody>`;
     
     if (Object.keys(salesByCustomer).length === 0) {
         tableHtml += '<tr><td colspan="5" class="text-center p-4 text-gray-500">Nenhuma venda para clientes neste período.</td></tr>';
     } else {
         Object.entries(salesByCustomer).sort(([,a],[,b]) => b.total - a.total).forEach(([customerId, data]) => {
-            tableHtml += `<tr class="hover:bg-[var(--bg-secondary)] cursor-pointer customer-details-row" data-customer-id="${customerId}"><td class="p-2 font-semibold">${data.customerName}</td><td class="text-right">${formatCurrency(data.total)}</td><td class="text-right text-green-600">${formatCurrency(data.paid)}</td><td class="text-right text-red-600">${formatCurrency(data.unpaid)}</td><td class="text-center">${data.count}</td></tr>`;
+            const rowClass = customerId === 'revenda' ? 'hover:bg-[var(--bg-secondary)]' : 'hover:bg-[var(--bg-secondary)] cursor-pointer customer-details-row';
+            tableHtml += `<tr class="${rowClass}" data-customer-id="${customerId}"><td class="p-2 font-semibold">${data.customerName}</td><td class="text-right">${formatCurrency(data.total)}</td><td class="text-right text-green-600">${formatCurrency(data.paid)}</td><td class="text-right text-red-600">${formatCurrency(data.unpaid)}</td><td class="text-center">${data.count}</td></tr>`;
         });
     }
     
@@ -1431,6 +1448,12 @@ function renderCashClosingReport() {
     serviceTransactions.filter(st => new Date(st.date) >= today).forEach(st => {
         summary.totalSales += parseFloat(st.received) || 0;
         summary.totalCost += getServiceCostTotal(st);
+    });
+    productTransactions.filter(pt => pt.tipo === 'venda' && new Date(pt.date) >= today).forEach(pt => {
+        const valor = parseFloat(pt.valor) || 0;
+        const lucro = parseFloat(pt.lucro) || 0;
+        summary.totalSales += valor;
+        summary.totalCost += valor - lucro;
     });
     cashClosingSummary.innerHTML = `<div class="flex justify-between border-b pb-2 border-[var(--border-color)]"><span class="font-semibold">Total de Vendas Pagas do Dia:</span><span class="font-bold text-[var(--primary-600)]">${formatCurrency(summary.totalSales)}</span></div><div class="flex justify-between"><span class="text-sm">Lucro Líquido (de vendas pagas hoje):</span><span class="text-sm font-semibold text-[var(--secondary-600)]">${formatCurrency(summary.totalSales - summary.totalCost)}</span></div><div class="pt-4 mt-4 border-t border-[var(--border-color)]"><h4 class="font-semibold mb-2">Recebimentos por Forma de Pagamento:</h4><div class="flex justify-between text-sm"><span>Dinheiro:</span><span>${formatCurrency(summary.byMethod['Dinheiro'])}</span></div><div class="flex justify-between text-sm"><span>Pix:</span><span>${formatCurrency(summary.byMethod['Pix'])}</span></div><div class="flex justify-between text-sm"><span>Cartão de Crédito:</span><span>${formatCurrency(summary.byMethod['Cartão de Crédito'])}</span></div><div class="flex justify-between text-sm"><span>Cartão de Débito:</span><span>${formatCurrency(summary.byMethod['Cartão de Débito'])}</span></div></div>`;
 }
@@ -1469,17 +1492,60 @@ function renderProductPerformanceReport() {
         });
     });
 
+    const { startDate: perfStart, endDate: perfEnd } = getReportDateRange(
+        currentReportPeriod,
+        monthSelect ? monthSelect.value : undefined,
+        yearSelect ? yearSelect.value : undefined
+    );
+
+    productTransactions.forEach(pt => {
+        if (pt.tipo !== 'venda') return;
+        if (pt.date < perfStart.getTime() || pt.date > perfEnd.getTime()) return;
+        const key = 'resale_' + pt.productId;
+        if (!productPerformance[key]) {
+            const prod = resaleProducts.find(p => p.id === pt.productId);
+            productPerformance[key] = {
+                name: (prod ? prod.name : 'Produto Excluído') + ' (Revenda)',
+                quantitySold: 0,
+                totalRevenue: 0,
+                totalCost: 0,
+                totalProfit: 0
+            };
+        }
+        const performance = productPerformance[key];
+        const revenue = parseFloat(pt.valor) || 0;
+        const profit = parseFloat(pt.lucro) || 0;
+        performance.quantitySold += parseFloat(pt.quantity) || 0;
+        performance.totalRevenue += revenue;
+        performance.totalCost += revenue - profit;
+        performance.totalProfit += profit;
+    });
+
     const performanceArray = Object.values(productPerformance);
-    const allProducts = products.map(p => ({
-        name: p.name,
-        quantitySold: productPerformance[p.id]?.quantitySold || 0,
-        totalRevenue: productPerformance[p.id]?.totalRevenue || 0,
-        totalProfit: productPerformance[p.id]?.totalProfit || 0
-    }));
+    const allProducts = [
+        ...products.map(p => ({
+            name: p.name,
+            quantitySold: productPerformance[p.id]?.quantitySold || 0,
+            totalRevenue: productPerformance[p.id]?.totalRevenue || 0,
+            totalProfit: productPerformance[p.id]?.totalProfit || 0
+        })),
+        ...resaleProducts.map(p => {
+            const perf = productPerformance['resale_' + p.id];
+            return {
+                name: p.name + ' (Revenda)',
+                quantitySold: perf?.quantitySold || 0,
+                totalRevenue: perf?.totalRevenue || 0,
+                totalProfit: perf?.totalProfit || 0
+            };
+        })
+    ];
 
     const mostSold = [...allProducts].sort((a, b) => b.quantitySold - a.quantitySold).slice(0, 5);
     const mostProfitable = [...allProducts].sort((a, b) => b.totalProfit - a.totalProfit).slice(0, 5);
-    const unsold = products.filter(p => !productPerformance[p.id]).map(p => ({ name: p.name }));
+    const unsold = [
+        ...products.filter(p => !productPerformance[p.id]).map(p => ({ name: p.name })),
+        ...resaleProducts.filter(p => !productPerformance['resale_' + p.id]).map(p => ({ name: p.name + ' (Revenda)' }))
+    ];
 
     container.innerHTML = `
         <div class="grid grid-cols-1 md:grid-cols-2 gap-8 mt-4">
@@ -1527,10 +1593,13 @@ function initializeProductSalesReport() {
     searchInput.value = '';
     searchInput.disabled = true;
 
-    if (products.length > 0) {
+    if (products.length > 0 || resaleProducts.length > 0) {
         select.innerHTML = '<option value="">Selecione um produto</option>';
         products.sort((a, b) => a.name.localeCompare(b.name)).forEach(product => {
             select.innerHTML += `<option value="${product.id}">${product.name}</option>`;
+        });
+        resaleProducts.sort((a, b) => (a.name || '').localeCompare(b.name || '')).forEach(product => {
+            select.innerHTML += `<option value="resale_${product.id}">${product.name} (Revenda)</option>`;
         });
     } else {
         select.innerHTML = '<option value="">Nenhum produto encontrado</option>';
@@ -1603,6 +1672,33 @@ function generateClientSideSalesReport() {
             });
         });
     });
+
+    productTransactions.forEach(pt => {
+        if (pt.tipo !== 'venda') return;
+        const key = 'resale_' + pt.productId;
+        const prod = resaleProducts.find(p => p.id === pt.productId);
+        if (!salesReport[key]) {
+            salesReport[key] = {
+                productName: (prod ? prod.name : 'Produto Excluído') + ' (Revenda)',
+                totalSold: 0,
+                isResale: true,
+                salesDetails: []
+            };
+        }
+        const reportProduct = salesReport[key];
+        const valor = parseFloat(pt.valor) || 0;
+        reportProduct.totalSold += parseFloat(pt.quantity) || 0;
+        reportProduct.salesDetails.push({
+            customerName: 'Revenda',
+            transactionId: pt.id,
+            isResale: true,
+            quantity: parseFloat(pt.quantity) || 0,
+            date: new Date(pt.date).toLocaleDateString('pt-BR'),
+            totalValue: valor,
+            discountValue: 0,
+            finalValue: valor
+        });
+    });
     return salesReport;
 }
 
@@ -1630,10 +1726,14 @@ function displayProductSalesReport(productId, customerFilter = '') {
     const productData = productSalesReportData[productId];
 
     if (!productData || productData.salesDetails.length === 0) {
-        const selectedProduct = products.find(p => p.id == productId);
+        const isResale = String(productId).startsWith('resale_');
+        const resaleId = isResale ? parseInt(String(productId).replace('resale_', '')) : null;
+        const selectedProduct = isResale
+            ? resaleProducts.find(p => p.id == resaleId)
+            : products.find(p => p.id == productId);
         container.innerHTML = `
             <div class="bg-gray-100 p-4 rounded-lg mb-4">
-                <h4 class="text-lg font-bold">${selectedProduct ? selectedProduct.name : 'Produto'}</h4>
+                <h4 class="text-lg font-bold">${selectedProduct ? selectedProduct.name : 'Produto'}${isResale ? ' (Revenda)' : ''}</h4>
                 <p><strong>Total de Unidades Vendidas:</strong> 0</p>
             </div>
             <p class="text-center text-gray-500 mt-4">Nenhuma venda encontrada para este produto.</p>
@@ -1687,7 +1787,9 @@ function displayProductSalesReport(productId, customerFilter = '') {
                 <td class="p-2 text-right text-red-500">${sale.discountValue > 0 ? `-${formatCurrency(sale.discountValue)}` : formatCurrency(0)}</td>
                 <td class="p-2 text-right font-semibold">${formatCurrency(sale.finalValue)}</td>
                 <td class="p-2 text-center">
-                    <button data-id="${sale.transactionId || sale.id}" class="edit-sale-btn text-xs text-purple-600 hover:underline">Editar</button>
+                    ${sale.isResale
+                        ? `<button data-id="${sale.transactionId || sale.id}" class="edit-produto-transacao-btn text-xs text-purple-600 hover:underline">Editar</button>`
+                        : `<button data-id="${sale.transactionId || sale.id}" class="edit-sale-btn text-xs text-purple-600 hover:underline">Editar</button>`}
                 </td>
             </tr>
         `;
@@ -2867,36 +2969,425 @@ async function handleReceivedPayment(e) {
     }
 }
 
+// ===================================================================================
+// IMPORTAÇÃO DE VENDAS EM LOTE (PLANILHA EXCEL) — GRAVA TUDO NO SUPABASE
+// ===================================================================================
+const SALES_IMPORT_COLUMNS = {
+    data: ['data', 'date', 'data da venda', 'data venda'],
+    cliente: ['cliente', 'customer', 'nome do cliente', 'cliente nome'],
+    produto: ['produto', 'product', 'codigo de barras', 'codigo barras', 'codigo', 'cod', 'sku', 'id produto', 'produto id'],
+    quantidade: ['quantidade', 'qtd', 'quantity', 'qty', 'unidades', 'un'],
+    preco: ['preco unitario', 'preco', 'price', 'valor unitario', 'valor'],
+    desconto: ['desconto', 'discount'],
+    pagamento: ['forma de pagamento', 'pagamento', 'payment', 'metodo', 'metodo de pagamento', 'metodo pagamento'],
+    parcelas: ['parcelas', 'parcela', 'installments'],
+    status: ['status', 'situacao'],
+    observacao: ['observacao', 'obs', 'descricao', 'description', 'nota', 'observacoes']
+};
+
+function escapeImportHtml(value) {
+    return String(value == null ? '' : value)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function normalizeImportHeader(value) {
+    return String(value == null ? '' : value)
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function parseImportDate(value) {
+    if (value instanceof Date && !isNaN(value)) {
+        return new Date(value.getFullYear(), value.getMonth(), value.getDate(), value.getHours(), value.getMinutes());
+    }
+    if (typeof value === 'number' && isFinite(value) && value > 0) {
+        const d = new Date(Date.UTC(1899, 11, 30) + Math.round(value * 86400000));
+        return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes());
+    }
+    const s = String(value == null ? '' : value).trim();
+    if (!s) return null;
+    let m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})(?:[ ,T]+(\d{1,2}):(\d{1,2}))?/);
+    if (m) {
+        let year = parseInt(m[3], 10);
+        if (year < 100) year += 2000;
+        const d = new Date(year, parseInt(m[2], 10) - 1, parseInt(m[1], 10), parseInt(m[4] || '0', 10), parseInt(m[5] || '0', 10));
+        return isNaN(d) ? null : d;
+    }
+    m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{1,2}))?/);
+    if (m) {
+        const d = new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10), parseInt(m[4] || '0', 10), parseInt(m[5] || '0', 10));
+        return isNaN(d) ? null : d;
+    }
+    const fallback = new Date(s);
+    return isNaN(fallback) ? null : fallback;
+}
+
+function parseImportNumber(value) {
+    if (typeof value === 'number' && isFinite(value)) return value;
+    let s = String(value == null ? '' : value).trim();
+    if (!s) return null;
+    s = s.replace(/[R$\s]/g, '');
+    if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+    const n = parseFloat(s);
+    return isFinite(n) ? n : null;
+}
+
+function normalizeImportStatus(value) {
+    const s = normalizeImportHeader(value);
+    if (!s) return 'Pago';
+    if (['pago', 'paga', 'quitado', 'quitada', 'concluido', 'concluida', 'finalizado', 'finalizada', 'sim'].includes(s)) return 'Pago';
+    if (['nao pago', 'fiado', 'pendente', 'em aberto', 'atrasado', 'a prazo', 'parcelado'].includes(s)) return 'Não Pago';
+    return null;
+}
+
+function normalizeImportPayment(value, status) {
+    const s = normalizeImportHeader(value);
+    if (!s) return status === 'Não Pago' ? 'A Prazo' : 'Dinheiro';
+    if (['dinheiro', 'din', 'cash'].includes(s)) return 'Dinheiro';
+    if (s === 'pix') return 'Pix';
+    if (['cartao de credito', 'cartao credito', 'credito', 'cred', 'cc', 'visa', 'mastercard'].includes(s)) return 'Cartão de Crédito';
+    if (['cartao de debito', 'cartao debito', 'debito', 'deb', 'cd'].includes(s)) return 'Cartão de Débito';
+    if (['a prazo', 'fiado', 'prazo', 'parcelado'].includes(s)) return 'A Prazo';
+    if (s === 'boleto') return 'Boleto';
+    if (s === 'transferencia') return 'Transferência';
+    if (s === 'cheque') return 'Cheque';
+    return null;
+}
+
+function findImportProduct(value) {
+    const s = String(value == null ? '' : value).trim();
+    if (!s) return null;
+    const lower = s.toLowerCase();
+    let match = products.find(p => String(p.id) === s);
+    if (match) return match;
+    match = products.find(p => p.barcode != null && p.barcode !== '' && String(p.barcode).trim() === s);
+    if (match) return match;
+    match = products.find(p => p.name && p.name.toLowerCase() === lower);
+    if (match) return match;
+    return products.find(p => p.name && p.name.toLowerCase().includes(lower)) || null;
+}
+
+function mapImportColumns(headerRow) {
+    const cols = {};
+    headerRow.forEach((cell, idx) => {
+        const norm = normalizeImportHeader(cell);
+        if (!norm) return;
+        for (const field in SALES_IMPORT_COLUMNS) {
+            if (cols[field] != null) continue;
+            if (SALES_IMPORT_COLUMNS[field].includes(norm)) { cols[field] = idx; break; }
+        }
+    });
+    return cols;
+}
+
+function downloadSalesTemplate() {
+    if (typeof XLSX === 'undefined') { showToast('Biblioteca de planilhas não carregada. Recarregue a página.', 'error'); return; }
+    const headers = ['Data', 'Cliente', 'Produto', 'Quantidade', 'Preço Unitário', 'Desconto', 'Forma de Pagamento', 'Parcelas', 'Status', 'Observação'];
+    const rows = [
+        headers,
+        ['15/10/2026', 'Maria Silva', 'Caneta Azul', 2, 5, 0, 'Pix', 1, 'Pago', 'Venda de balcão'],
+        ['16/10/2026', 'João Souza', '', 1, 150, 10, 'Cartão de Crédito', 3, 'Não Pago', 'Serviço sem produto cadastrado']
+    ];
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    ws['!cols'] = headers.map(h => ({ wch: Math.max(h.length + 3, 16) }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Vendas');
+    XLSX.writeFile(wb, 'modelo-importacao-vendas.xlsx');
+    showToast('Modelo descarregado! Preencha e volte a subir aqui.', 'success');
+}
+
+function renderImportPreview(valid, errors, newCustomers) {
+    const previewDiv = document.getElementById('import-preview');
+    const table = document.getElementById('preview-table');
+    const logDiv = document.getElementById('import-log');
+    const submitBtn = document.getElementById('import-sales-submit');
+    if (!previewDiv || !table) return;
+
+    const total = valid.reduce((sum, v) => sum + v.amount, 0);
+    const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+    setTxt('preview-valid-count', valid.length);
+    setTxt('preview-error-count', errors.length);
+    setTxt('preview-total-amount', formatCurrency(total));
+    previewDiv.classList.toggle('hidden', valid.length === 0);
+
+    table.innerHTML = `
+        <thead class="bg-[var(--bg-tertiary)] sticky top-0">
+            <tr class="text-left uppercase text-[10px] text-[var(--text-secondary)]">
+                <th class="p-1.5">Data</th><th class="p-1.5">Cliente</th><th class="p-1.5">Produto</th>
+                <th class="p-1.5 text-right">Qtd</th><th class="p-1.5 text-right">Valor</th>
+                <th class="p-1.5">Pagamento</th><th class="p-1.5">Status</th>
+            </tr>
+        </thead>
+        <tbody>${valid.slice(0, 15).map(v => `
+            <tr class="border-t">
+                <td class="p-1.5 whitespace-nowrap">${escapeImportHtml(localDateString(v.date))}</td>
+                <td class="p-1.5">${escapeImportHtml(v.customerName)}</td>
+                <td class="p-1.5">${v.product ? escapeImportHtml(v.product.name) : '—'}</td>
+                <td class="p-1.5 text-right">${v.quantity}</td>
+                <td class="p-1.5 text-right whitespace-nowrap">${formatCurrency(v.amount)}</td>
+                <td class="p-1.5">${escapeImportHtml(v.method)}</td>
+                <td class="p-1.5 ${v.status === 'Pago' ? 'text-green-600' : 'text-red-500'}">${escapeImportHtml(v.status)}</td>
+            </tr>`).join('')}
+        </tbody>`;
+
+    if (valid.length > 15) {
+        table.innerHTML += `<tfoot><tr><td colspan="7" class="p-1.5 text-center text-[var(--text-tertiary)]">... e mais ${valid.length - 15} venda(s) (mostrando as primeiras 15)</td></tr></tfoot>`;
+    }
+
+    if (logDiv) {
+        const parts = [];
+        if (newCustomers.length > 0) {
+            parts.push(`<p class="text-blue-500"><i class="fas fa-user-plus"></i> ${newCustomers.length} cliente(s) será(ão) criado(s): ${newCustomers.map(escapeImportHtml).join(', ')}</p>`);
+        }
+        errors.slice(0, 50).forEach(err => parts.push(`<p class="text-red-500">Linha ${err.line}: ${err.messages.map(escapeImportHtml).join('; ')}</p>`));
+        if (errors.length > 50) parts.push(`<p class="text-red-400">... e mais ${errors.length - 50} linha(s) com erro.</p>`);
+        if (valid.length > 0) parts.push(`<p class="text-green-600 font-medium">${valid.length} venda(s) pronta(s) para gravar no banco. Clique em Importar.</p>`);
+        logDiv.innerHTML = parts.join('');
+    }
+    if (submitBtn) submitBtn.disabled = valid.length === 0;
+}
+
+function resetSalesImportModal() {
+    pendingImportSales = null;
+    const input = document.getElementById('xlsx-file-input');
+    if (input) input.value = '';
+    const fileNameSpan = document.getElementById('selected-file-name');
+    if (fileNameSpan) fileNameSpan.textContent = '';
+    const previewDiv = document.getElementById('import-preview');
+    if (previewDiv) previewDiv.classList.add('hidden');
+    const logDiv = document.getElementById('import-log');
+    if (logDiv) logDiv.innerHTML = '';
+    const submitBtn = document.getElementById('import-sales-submit');
+    if (submitBtn) submitBtn.disabled = true;
+}
+
+async function handleSalesFilePreview(e) {
+    const file = e.target.files[0];
+    const logDiv = document.getElementById('import-log');
+    const previewDiv = document.getElementById('import-preview');
+    const fileNameSpan = document.getElementById('selected-file-name');
+    const submitBtn = document.getElementById('import-sales-submit');
+    pendingImportSales = null;
+    if (previewDiv) previewDiv.classList.add('hidden');
+    if (logDiv) logDiv.innerHTML = '';
+    if (submitBtn) submitBtn.disabled = true;
+    if (fileNameSpan) fileNameSpan.textContent = '';
+    if (!file) return;
+
+    if (typeof XLSX === 'undefined') {
+        showToast('Biblioteca de leitura de planilhas não carregada. Recarregue a página.', 'error');
+        return;
+    }
+    if (fileNameSpan) fileNameSpan.textContent = file.name;
+
+    try {
+        const buffer = await file.arrayBuffer();
+        const wb = XLSX.read(new Uint8Array(buffer), { type: 'array', cellDates: true });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        if (!ws) throw new Error('A folha está vazia.');
+        const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
+        const headerIdx = rows.findIndex(r => r.some(c => String(c == null ? '' : c).trim() !== ''));
+        if (headerIdx === -1) throw new Error('Nenhum cabeçalho encontrado na planilha.');
+        const cols = mapImportColumns(rows[headerIdx]);
+        if (cols.data == null) throw new Error('Coluna "Data" não encontrada no cabeçalho.');
+        if (cols.cliente == null) throw new Error('Coluna "Cliente" não encontrada no cabeçalho.');
+        if (cols.preco == null && cols.produto == null) throw new Error('Informe as colunas "Produto" e/ou "Preço Unitário".');
+
+        const valid = [];
+        const errors = [];
+        const newCustomers = [];
+
+        rows.slice(headerIdx + 1).forEach((row, i) => {
+            const lineNum = headerIdx + i + 2;
+            if (row.every(c => String(c == null ? '' : c).trim() === '')) return;
+            const rowErrors = [];
+
+            const date = parseImportDate(row[cols.data]);
+            if (!date) rowErrors.push('Data inválida (use dd/mm/aaaa)');
+
+            let customerName = cols.cliente != null ? String(row[cols.cliente] == null ? '' : row[cols.cliente]).trim() : '';
+            if (!customerName) customerName = 'Cliente Balcão';
+
+            const productRaw = cols.produto != null ? String(row[cols.produto] == null ? '' : row[cols.produto]).trim() : '';
+            const product = findImportProduct(productRaw);
+            if (productRaw && !product) rowErrors.push(`Produto "${productRaw}" não encontrado`);
+
+            let quantity = cols.quantidade != null ? parseImportNumber(row[cols.quantidade]) : 1;
+            if (quantity == null) quantity = 1;
+            if (quantity <= 0) rowErrors.push('Quantidade deve ser maior que 0');
+
+            let unitPrice = cols.preco != null ? parseImportNumber(row[cols.preco]) : null;
+            if (unitPrice == null && product) unitPrice = product.price;
+            if (unitPrice == null) unitPrice = 0;
+            if (unitPrice < 0) rowErrors.push('Preço inválido');
+            if (!product && !(unitPrice > 0)) rowErrors.push('Informe o Preço Unitário (linha sem produto)');
+
+            const discountRaw = cols.desconto != null ? parseImportNumber(row[cols.desconto]) : 0;
+            const discount = discountRaw == null ? 0 : discountRaw;
+            if (discount < 0) rowErrors.push('Desconto inválido');
+
+            const status = normalizeImportStatus(cols.status != null ? row[cols.status] : '');
+            if (!status) rowErrors.push('Status inválido (use Pago ou Não Pago)');
+
+            const method = normalizeImportPayment(cols.pagamento != null ? row[cols.pagamento] : '', status || 'Pago');
+            if (!method) rowErrors.push('Forma de pagamento desconhecida (Dinheiro, Pix, Cartão de Crédito/Débito, A Prazo, Boleto, Transferência)');
+
+            let installments = cols.parcelas != null ? parseInt(parseImportNumber(row[cols.parcelas]) || 1, 10) : 1;
+            if (!isFinite(installments) || installments < 1) installments = 1;
+
+            const observation = cols.observacao != null ? String(row[cols.observacao] == null ? '' : row[cols.observacao]).trim() : '';
+
+            if (rowErrors.length > 0) { errors.push({ line: lineNum, messages: rowErrors }); return; }
+
+            const amount = Math.max(0, Math.round((unitPrice * quantity - discount) * 100) / 100);
+            const cost = product ? Math.round((product.cost || 0) * quantity * 100) / 100 : 0;
+
+            if (customerName !== 'Cliente Balcão' &&
+                !customers.some(c => c.name.toLowerCase() === customerName.toLowerCase()) &&
+                !newCustomers.some(n => n.toLowerCase() === customerName.toLowerCase())) {
+                newCustomers.push(customerName);
+            }
+
+            valid.push({ date, customerName, product, quantity, unitPrice, discount, amount, cost, method, installments, status, observation });
+        });
+
+        pendingImportSales = { fileName: file.name, valid, errors, newCustomers };
+        renderImportPreview(valid, errors, newCustomers);
+    } catch (error) {
+        console.error('Erro ao ler planilha:', error);
+        pendingImportSales = null;
+        if (logDiv) logDiv.innerHTML = `<p class="text-red-500">Erro ao ler o ficheiro: ${escapeImportHtml(error.message)}</p>`;
+        showToast('Não foi possível ler a planilha.', 'error');
+    }
+}
+
 function handleImportSales(e) {
     e.preventDefault();
-    const file = document.getElementById('csv-file-input').files[0]; const logDiv = document.getElementById('import-log');
-    if (!file) { showToast('Por favor, selecione um ficheiro.', 'error'); return; }
-    const reader = new FileReader();
-    reader.onload = function(event) {
-        const rows = event.target.result.split('\n').filter(row => row.trim() !== ''); logDiv.innerHTML = '';
-        let newTransactions = [];
-        rows.forEach((row, index) => {
-            const [dateStr, productIdStr, quantityStr, customerIdStr, paymentMethod, status] = row.split(',');
-            const product = products.find(p => p.id == productIdStr); const customer = customers.find(c => c.id == customerIdStr);
-            if (!dateStr || !product || !customer || !quantityStr || !paymentMethod || !status) { logDiv.innerHTML += `<p class="text-red-500">Linha ${index + 1}: Dados inválidos. (${row})</p>`; return; }
+    if (!pendingImportSales || pendingImportSales.valid.length === 0) {
+        showToast('Selecione uma planilha com vendas válidas primeiro.', 'error');
+        return;
+    }
+    const n = pendingImportSales.valid.length;
+    const c = pendingImportSales.newCustomers.length;
+    const totalPago = pendingImportSales.valid.filter(v => v.status === 'Pago').reduce((s, v) => s + v.amount, 0);
+    openConfirmationModal(
+        'Importar vendas em lote?',
+        `Serão gravadas ${n} venda(s) no banco de dados (nuvem)${c ? ` e criado(s) ${c} cliente(s)` : ''}.` +
+        (totalPago > 0 ? ` Vendas pagas somam ${formatCurrency(totalPago)} no caixa.` : ''),
+        importSalesBatch
+    );
+}
 
-            const dateParts = dateStr.split(/[-T:]/);
-            const year = parseInt(dateParts[0], 10);
-            const month = parseInt(dateParts[1], 10) - 1;
-            const day = parseInt(dateParts[2], 10);
-            const hour = parseInt(dateParts[3], 10);
-            const minute = parseInt(dateParts[4], 10);
-            const localDate = new Date(year, month, day, hour, minute);
-
-            newTransactions.push({ id: localDate.getTime() + index, type: 'venda', amount: product.price * parseInt(quantityStr), cost: product.cost * parseInt(quantityStr), description: `Venda importada`, date: localDate.getTime(), items: [{...product, quantity: parseInt(quantityStr)}], customerId: parseInt(customerIdStr), method: paymentMethod.trim(), installments: 1, status: status.trim(), reversed: false, discount: 0 });
+async function importSalesBatch() {
+    if (!pendingImportSales || pendingImportSales.valid.length === 0) return;
+    const batch = pendingImportSales;
+    toggleLoading(true);
+    const logDiv = document.getElementById('import-log');
+    try {
+        const namesToCreate = [];
+        batch.valid.forEach(v => {
+            const name = v.customerName;
+            if (name && name !== 'Cliente Balcão' &&
+                !customers.some(c => c.name.toLowerCase() === name.toLowerCase()) &&
+                !namesToCreate.some(n => n.toLowerCase() === name.toLowerCase())) {
+                namesToCreate.push(name);
+            }
         });
-        transactions.push(...newTransactions);
-        transactions.sort((a, b) => new Date(a.date) - new Date(b.date));
-        showToast(`${newTransactions.length} vendas importadas!`, 'success');
-        document.getElementById('csv-file-input').value = '';
-        saveData();
-    };
-    reader.readAsText(file);
+        if (namesToCreate.length > 0) {
+            const { data: criados, error } = await supabaseClient.from('clientes')
+                .insert(namesToCreate.map(nome => ({ nome, contato: '' }))).select();
+            if (error) throw new Error(`Erro ao criar clientes: ${error.message}`);
+            (criados || []).forEach(c => customers.push({ id: c.id, name: c.nome, contact: c.contato || '' }));
+        }
+
+        const findCustomerId = (name) => {
+            const found = customers.find(c => c.name.toLowerCase() === String(name).toLowerCase());
+            return found ? found.id : 1;
+        };
+
+        const usedIds = new Set(transactions.map(t => t.id));
+        let baseId = Date.now();
+        const nextId = () => {
+            let id;
+            do { id = ++baseId; } while (usedIds.has(id));
+            usedIds.add(id);
+            return id;
+        };
+
+        const transacoesRows = [];
+        const itensRows = [];
+        let totalPago = 0;
+
+        batch.valid.forEach(v => {
+            const transacaoId = nextId();
+            const methodsStr = JSON.stringify([{ method: v.method, amount: v.amount, installments: v.installments }]);
+            let descricao;
+            if (v.product) {
+                descricao = JSON.stringify([{
+                    id: v.product.id, name: v.product.name, price: v.unitPrice,
+                    quantity: v.quantity, cost: v.product.cost || 0,
+                    discount: { type: 'fixed', value: 0 }
+                }]);
+                itensRows.push({
+                    transacao_id: transacaoId, produto_id: v.product.id,
+                    quantidade: v.quantity, preco_unitario: v.unitPrice, desconto_item: 0
+                });
+            } else {
+                descricao = v.observation || 'Venda importada (planilha)';
+            }
+            transacoesRows.push({
+                id: transacaoId,
+                tipo: 'venda',
+                cliente_id: findCustomerId(v.customerName),
+                valor_total: v.amount,
+                custo_total: v.cost,
+                desconto_geral: v.discount,
+                descricao,
+                metodo_pagamento: methodsStr,
+                parcelas: v.installments,
+                status: v.status,
+                data_venda: localISOString(v.date),
+                modo_calculo: v.product ? (v.product.modoCalculo || 'grafica') : null
+            });
+            if (v.status === 'Pago') totalPago += v.amount;
+        });
+
+        const CHUNK = 50;
+        let inserted = 0;
+        for (let i = 0; i < transacoesRows.length; i += CHUNK) {
+            const chunk = transacoesRows.slice(i, i + CHUNK);
+            const { error } = await supabaseClient.from('transacoes').insert(chunk);
+            if (error) throw new Error(`Falha ao gravar vendas (lote ${Math.floor(i / CHUNK) + 1}): ${error.message}`);
+            inserted += chunk.length;
+        }
+        for (let i = 0; i < itensRows.length; i += CHUNK) {
+            const chunk = itensRows.slice(i, i + CHUNK);
+            const { error } = await supabaseClient.from('itens_transacao').insert(chunk);
+            if (error) throw new Error(`Falha ao gravar itens da venda (lote ${Math.floor(i / CHUNK) + 1}): ${error.message}`);
+        }
+
+        if (totalPago > 0) {
+            cashBalance = Math.round((cashBalance + totalPago) * 100) / 100;
+            localStorage.setItem('cashBalance', JSON.stringify(cashBalance));
+            await syncCashBalanceToSupabase();
+        }
+
+        await loadDataFromSupabase();
+        renderDashboard();
+        updateCashBalance();
+        try { renderUnpaidSales(); } catch (e) { /* ok se não existir na view atual */ }
+
+        showToast(`${inserted} venda(s) importada(s) com sucesso para a nuvem!`, 'success');
+        resetSalesImportModal();
+        closeModal('modal-importar-vendas');
+    } catch (error) {
+        console.error('Erro ao importar vendas:', error);
+        if (logDiv) logDiv.innerHTML += `<p class="text-red-500">Erro: ${escapeImportHtml(error.message)}</p>`;
+        showToast('Erro ao gravar vendas no banco. Verifique o log.', 'error');
+        try { await loadDataFromSupabase(); renderDashboard(); } catch (e) { /* ignore */ }
+    } finally {
+        toggleLoading(false);
+    }
 }
 
 function openSaleDetailsModal(transactionId) {
@@ -3678,6 +4169,21 @@ function renderDashboard() {
         st.date >= startOfMonth.getTime() && st.date <= endOfToday.getTime()
     );
 
+    const todaysResale = productTransactions.filter(pt =>
+        pt.tipo === 'venda' && pt.date >= startOfToday.getTime() && pt.date <= endOfToday.getTime()
+    );
+
+    const monthResale = productTransactions.filter(pt =>
+        pt.tipo === 'venda' && pt.date >= startOfMonth.getTime() && pt.date <= endOfToday.getTime()
+    );
+
+    const resaleAmountToday = todaysResale.reduce((sum, pt) => sum + (parseFloat(pt.valor) || 0), 0);
+    const resaleProfitToday = todaysResale.reduce((sum, pt) => sum + (parseFloat(pt.lucro) || 0), 0);
+    const resaleAmountMonth = monthResale.reduce((sum, pt) => sum + (parseFloat(pt.valor) || 0), 0);
+    const resaleProfitMonth = monthResale.reduce((sum, pt) => sum + (parseFloat(pt.lucro) || 0), 0);
+    const resaleCostMonth = monthResale.reduce((sum, pt) => sum + ((parseFloat(pt.valor) || 0) - (parseFloat(pt.lucro) || 0)), 0);
+    const resaleQtyMonth = monthResale.reduce((sum, pt) => sum + (parseFloat(pt.quantity) || 0), 0);
+
     const serviceAmountToday = todaysServices.reduce((sum, st) => sum + (parseFloat(st.received) || 0), 0);
     const serviceProfitToday = todaysServices.reduce((sum, st) => sum + getServiceProfit(st), 0);
     const serviceAmountMonth = monthServices.reduce((sum, st) => sum + (parseFloat(st.received) || 0), 0);
@@ -3693,21 +4199,21 @@ function renderDashboard() {
         return (s.amount || 0) + totalRecebido;
     };
 
-    const salesToday = todaysTransactions.reduce((sum, t) => sum + saleEffectiveAmount(t), 0) + serviceAmountToday;
-    const profitToday = todaysTransactions.reduce((sum, t) => sum + (saleEffectiveAmount(t) - (t.cost || 0)), 0) + serviceProfitToday;
+    const salesToday = todaysTransactions.reduce((sum, t) => sum + saleEffectiveAmount(t), 0) + serviceAmountToday + resaleAmountToday;
+    const profitToday = todaysTransactions.reduce((sum, t) => sum + (saleEffectiveAmount(t) - (t.cost || 0)), 0) + serviceProfitToday + resaleProfitToday;
     const unpaidAmount = transactions.filter(t => t.status === 'Não Pago' && !t.reversed).reduce((sum, t) => sum + (t.amount || 0), 0);
-    const salesCountToday = todaysTransactions.length + todaysServices.length;
+    const salesCountToday = todaysTransactions.length + todaysServices.length + todaysResale.length;
     const averageTicket = salesCountToday > 0 ? salesToday / salesCountToday : 0;
 
-    const productSalesMonth = monthTransactions.reduce((sum, t) => sum + saleEffectiveAmount(t), 0);
-    const productProfitMonth = monthTransactions.reduce((sum, t) => sum + (saleEffectiveAmount(t) - (t.cost || 0)), 0);
-    const productCostMonth = monthTransactions.reduce((sum, t) => sum + (t.cost || 0), 0);
+    const productSalesMonth = monthTransactions.reduce((sum, t) => sum + saleEffectiveAmount(t), 0) + resaleAmountMonth;
+    const productProfitMonth = monthTransactions.reduce((sum, t) => sum + (saleEffectiveAmount(t) - (t.cost || 0)), 0) + resaleProfitMonth;
+    const productCostMonth = monthTransactions.reduce((sum, t) => sum + (t.cost || 0), 0) + resaleCostMonth;
     const salesMonth = productSalesMonth + serviceAmountMonth;
     const profitMonth = productProfitMonth + serviceProfitMonth;
     const costMonth = productCostMonth + serviceCostMonth;
-    const salesCountMonth = monthTransactions.length + monthServices.length;
+    const salesCountMonth = monthTransactions.length + monthServices.length + monthResale.length;
     const avgTicketMonth = salesCountMonth > 0 ? salesMonth / salesCountMonth : 0;
-    const productsSoldMonth = monthTransactions.reduce((sum, t) => sum + (t.items ? t.items.reduce((s, i) => s + i.quantity, 0) : 0), 0);
+    const productsSoldMonth = monthTransactions.reduce((sum, t) => sum + (t.items ? t.items.reduce((s, i) => s + i.quantity, 0) : 0), 0) + resaleQtyMonth;
     const markupMonth = productCostMonth > 0 ? (productProfitMonth / productCostMonth) * 100 : 0;
     const marginMonth = salesMonth > 0 ? (profitMonth / salesMonth) * 100 : 0;
 
@@ -3735,21 +4241,23 @@ function renderDashboard() {
     if (recentTransactionsList) {
         const recentActivities = [
             ...transactions.map(t => ({ date: t.date, kind: 't', data: t })),
-            ...serviceTransactions.map(st => ({ date: st.date, kind: 's', data: st }))
+            ...serviceTransactions.map(st => ({ date: st.date, kind: 's', data: st })),
+            ...productTransactions.map(pt => ({ date: pt.date, kind: 'p', data: pt }))
         ].sort((a, b) => b.date - a.date).slice(0, 5);
         renderTransactionList(recentTransactionsList,
             recentActivities.filter(a => a.kind === 't').map(a => a.data),
-            recentActivities.filter(a => a.kind === 's').map(a => a.data));
+            recentActivities.filter(a => a.kind === 's').map(a => a.data),
+            recentActivities.filter(a => a.kind === 'p').map(a => a.data));
     }
 
-    renderSalesTrendChart(monthTransactions, monthServices);
+    renderSalesTrendChart(monthTransactions, monthServices, monthResale);
     renderBudgetTypeChart(budgetsThisMonth);
     renderSalesTypeChart(monthTransactions);
     renderSalesCategoryChart(monthTransactions);
-    renderTopProducts(monthTransactions);
+    renderTopProducts(monthTransactions, monthResale);
 }
 
-function renderSalesTrendChart(monthTransactions, monthServices) {
+function renderSalesTrendChart(monthTransactions, monthServices, monthResale) {
     const canvas = document.getElementById('chart-sales-trend');
     if (!canvas) return;
     if (dashboardSalesChart) { dashboardSalesChart.destroy(); dashboardSalesChart = null; }
@@ -3769,6 +4277,11 @@ function renderSalesTrendChart(monthTransactions, monthServices) {
         const d = new Date(st.date);
         const day = d.getDate();
         dailySales[day] = (dailySales[day] || 0) + (parseFloat(st.received) || 0);
+    });
+    (monthResale || []).forEach(pt => {
+        const d = new Date(pt.date);
+        const day = d.getDate();
+        dailySales[day] = (dailySales[day] || 0) + (parseFloat(pt.valor) || 0);
     });
 
     const labels = Object.keys(dailySales).map(d => parseInt(d));
@@ -3939,7 +4452,7 @@ function renderSalesTypeChart(monthTransactions) {
     });
 }
 
-function renderTopProducts(monthTransactions) {
+function renderTopProducts(monthTransactions, monthResale) {
     const container = document.getElementById('top-products-list');
     if (!container) return;
 
@@ -3955,6 +4468,13 @@ function renderTopProducts(monthTransactions) {
                 productRevenue[name] = (productRevenue[name] || 0) + itemTotal;
             });
         }
+    });
+
+    (monthResale || []).forEach(pt => {
+        const prod = resaleProducts.find(p => p.id === pt.productId);
+        const name = (prod ? prod.name : 'Produto Excluído') + ' (Revenda)';
+        productCount[name] = (productCount[name] || 0) + (parseFloat(pt.quantity) || 0);
+        productRevenue[name] = (productRevenue[name] || 0) + (parseFloat(pt.valor) || 0);
     });
 
     const sorted = Object.keys(productCount).sort((a, b) => productRevenue[b] - productRevenue[a]);
@@ -5352,6 +5872,8 @@ safeAddListener('produto-form', 'submit', function(e) {
     safeAddListener('edit-sale-form', 'submit', handleEditSale);
     safeAddListener('discount-form', 'submit', handleDiscountForm);
     safeAddListener('import-sales-form', 'submit', handleImportSales);
+    safeAddListener('xlsx-file-input', 'change', handleSalesFilePreview);
+    safeAddListener('download-template-btn', 'click', downloadSalesTemplate);
 
     safeAddListener('search-barcode', 'change', function(e) {
         const barcode = e.target.value.trim();

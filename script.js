@@ -568,6 +568,15 @@ function localISOString(date) {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+function localISOStringWithOffset(date) {
+    const d = date || new Date();
+    const offsetMinutes = -d.getTimezoneOffset();
+    const sign = offsetMinutes >= 0 ? '+' : '-';
+    const abs = Math.abs(offsetMinutes);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${localISOString(d)}${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+}
+
 function localDateString(date) {
     const d = date || new Date();
     return d.toLocaleDateString('en-CA');
@@ -1939,7 +1948,7 @@ async function processSale(paymentDetails) {
 
         const customerId = document.getElementById('customer-select').value || 1;
 
-        const saleDate = paymentDetails.isRetroactive && paymentDetails.date ? localISOString(new Date(`${paymentDetails.date}T00:00:00`)) : localISOString();
+        const saleDate = paymentDetails.isRetroactive && paymentDetails.date ? localISOStringWithOffset(new Date(`${paymentDetails.date}T00:00:00`)) : localISOStringWithOffset();
         const transacaoId = Date.now(); 
 
         const itensParaDescricao = cart.items.map(item => ({
@@ -2446,7 +2455,7 @@ async function saveBatchSales() {
 
         const transacoesRows = [];
         const itensRows = [];
-        const saleDate = localISOString(new Date(`${sales[0].date}T00:00:00`));
+        const saleDate = localISOStringWithOffset(new Date(`${sales[0].date}T00:00:00`));
 
         sales.forEach(sale => {
             const transacaoId = nextId();
@@ -2671,7 +2680,7 @@ function cancelSale(transactionId) {
                 valor_total: -sale.amount,
                 descricao: `Estorno da venda #${sale.id}`,
                 status: 'Pago',
-                data_venda: localISOString()
+                data_venda: localISOStringWithOffset()
             }]);
 
             if (sale.status !== 'Não Pago') cashBalance -= sale.amount;
@@ -3411,7 +3420,7 @@ async function handleReceivedPayment(e) {
                 parcelas: novasParcelas,
                 status: 'Pago',
                 descricao: `Recebimento da venda #${sale.id}${isQuitado ? '' : ' (parcial)'}`,
-                data_venda: localISOString()
+                data_venda: localISOStringWithOffset()
             }]);
         if (insertError) throw insertError;
 
@@ -3831,7 +3840,7 @@ async function importSalesBatch() {
                 metodo_pagamento: methodsStr,
                 parcelas: v.installments,
                 status: v.status,
-                data_venda: localISOString(v.date),
+                data_venda: localISOStringWithOffset(v.date),
                 modo_calculo: v.product ? (v.product.modoCalculo || 'grafica') : null
             });
             if (v.status === 'Pago') totalPago += v.amount;
@@ -4300,7 +4309,7 @@ async function importAllData(event) {
                                 valor_total: t.amount, custo_total: t.cost || 0, desconto_geral: t.discount || 0,
                                 descricao: t.type === 'venda' ? descricaoItens : t.description || null,
                                 metodo_pagamento: t.method || null, parcelas: t.installments || 1, status: t.status || 'Pago',
-                                data_venda: localISOString(new Date(t.date))
+                                data_venda: localISOStringWithOffset(new Date(t.date))
                             });
                             
                             if (t.items && t.items.length > 0) {
@@ -4556,7 +4565,7 @@ async function handleEditSale(e) {
 
         const dateValue = form.elements.saleDate.value;
         const parsedDate = dateValue ? new Date(dateValue) : null;
-        const newSaleDate = (parsedDate && !isNaN(parsedDate.getTime())) ? localISOString(parsedDate) : localISOString(new Date(sale.date));
+        const newSaleDate = (parsedDate && !isNaN(parsedDate.getTime())) ? localISOStringWithOffset(parsedDate) : localISOStringWithOffset(new Date(sale.date));
 
         const updateFields = { status: newStatus, metodo_pagamento: methodsStr, parcelas: newInstallments, data_venda: newSaleDate };
         if (newCustomerId !== null) {

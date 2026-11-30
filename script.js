@@ -2069,7 +2069,6 @@ function createBatchSale() {
     const firstProduct = [...products].sort((a, b) => (a.name || '').localeCompare(b.name || ''))[0];
     const sale = {
         key: ++batchSaleKey,
-        customerId: 1,
         items: [createBatchSaleItem(firstProduct ? firstProduct.id : null, firstProduct ? firstProduct.price : 0)],
         payments: [createBatchPayment('Dinheiro', 0)]
     };
@@ -2226,10 +2225,6 @@ function renderBatchSales() {
                     <button type="button" class="bs-remove-sale text-[var(--danger-500)] hover:text-[var(--danger-600)] text-sm" title="Remover venda"><i class="fas fa-trash-alt"></i> Remover</button>
                 </div>
                 <div>
-                    <label class="block text-xs text-[var(--text-secondary)] mb-1">Cliente</label>
-                    <select class="bs-customer w-full border rounded p-1 text-sm bg-[var(--bg-secondary)]">${batchCustomerOptions(sale.customerId)}</select>
-                </div>
-                <div>
                     <div class="flex justify-between items-center mb-1">
                         <span class="text-xs font-semibold text-[var(--text-secondary)]">Produtos</span>
                         <button type="button" class="bs-add-product text-xs text-[var(--primary-600)] hover:underline"><i class="fas fa-plus"></i> Produto</button>
@@ -2261,6 +2256,8 @@ function openBatchSalesModal() {
     batchSales = [createBatchSale()];
     const dateInput = document.getElementById('batch-sale-date');
     if (dateInput) dateInput.value = localDateString();
+    const customerSelect = document.getElementById('batch-customer-select');
+    if (customerSelect) customerSelect.innerHTML = batchCustomerOptions(1);
     renderBatchSales();
     openModal('modal-venda-em-lote');
 }
@@ -2376,8 +2373,6 @@ function handleBatchSalesChange(e) {
         const item = sale.items[rowIndex];
         if (item) item.discountType = target.value;
         updateBatchSaleTotals(sale.key);
-    } else if (target.classList.contains('bs-customer')) {
-        sale.customerId = parseInt(target.value, 10) || 1;
     } else if (target.classList.contains('bs-pay-method')) {
         const payment = sale.payments[rowIndex];
         if (payment) {
@@ -2392,7 +2387,9 @@ function handleBatchSalesChange(e) {
 
 function collectBatchSales() {
     const dateInput = document.getElementById('batch-sale-date');
+    const customerSelect = document.getElementById('batch-customer-select');
     const date = dateInput ? dateInput.value : '';
+    const customerId = parseInt(customerSelect ? customerSelect.value : '1', 10) || 1;
     const errors = [];
     if (!date) errors.push('Informe a data das vendas.');
     if (batchSales.length === 0) errors.push('Adicione pelo menos uma venda.');
@@ -2423,7 +2420,7 @@ function collectBatchSales() {
         if (Math.abs(paidTotal - totals.total) > 0.01) {
             errors.push(`Venda ${index + 1}: a soma dos pagamentos (${formatCurrency(paidTotal)}) difere do total (${formatCurrency(totals.total)}).`);
         }
-        sales.push({ date, customerId: sale.customerId || 1, items, totals, methods });
+        sales.push({ date, customerId, items, totals, methods });
     });
 
     return { sales, errors };

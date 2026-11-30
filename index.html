@@ -1399,7 +1399,11 @@
     <div id="modal-venda-em-lote" class="fixed inset-0 hidden items-center justify-center modal-backdrop">
         <div class="modal w-full max-w-5xl max-h-[90vh] flex flex-col rounded-lg shadow-xl p-6 bg-[var(--bg-primary)]">
             <h3 class="text-xl font-bold mb-1">Lançar Venda em Lote</h3>
-            <p class="text-xs text-[var(--text-secondary)] mb-3">Lance várias vendas da mesma data. Informe os produtos e, em cada venda, as formas de pagamento com suas taxas. Vendas em lote não alteram o saldo do caixa.</p>
+            <p class="text-xs text-[var(--text-secondary)] mb-3">Lance várias vendas da mesma data para um único cliente. Informe os produtos e, em cada venda, as formas de pagamento com suas taxas. Vendas em lote não alteram o saldo do caixa.</p>
+            <div class="mb-3">
+                <label for="batch-customer-select" class="block text-sm font-medium mb-1">Cliente (todas as vendas)</label>
+                <select id="batch-customer-select" class="w-full border rounded p-2 bg-[var(--bg-secondary)]"></select>
+            </div>
             <div class="mb-3">
                 <label for="batch-sale-date" class="block text-sm font-medium mb-1">Data das Vendas</label>
                 <input type="date" id="batch-sale-date" class="w-full border rounded p-2 bg-[var(--bg-secondary)]">

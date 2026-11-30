@@ -2153,9 +2153,9 @@ function batchAutoFillPayment(sale, card) {
     if (sale.payments.length !== 1) return;
     const payment = sale.payments[0];
     payment.amount = batchSaleTotals(sale).total;
-    const amountInput = card.querySelector('.bs-pay-amount');
+    const amountInput = card ? card.querySelector('.bs-pay-amount') : null;
     if (amountInput) amountInput.value = formatBatchNumber(payment.amount);
-    batchSyncPayment(payment, card.querySelector('.bs-payment-row'), 'amount');
+    batchSyncPayment(payment, card ? card.querySelector('.bs-payment-row') : null, 'amount');
 }
 
 function updateBatchSaleTotals(key) {
@@ -2274,11 +2274,13 @@ function handleBatchSalesClick(e) {
     if (e.target.closest('.bs-add-product')) {
         const firstProduct = [...products].sort((a, b) => (a.name || '').localeCompare(b.name || ''))[0];
         sale.items.push(createBatchSaleItem(firstProduct ? firstProduct.id : null, firstProduct ? firstProduct.price : 0));
+        batchAutoFillPayment(sale, card);
         renderBatchSales();
     } else if (e.target.closest('.bs-remove-product')) {
         if (sale.items.length > 1) {
             const row = e.target.closest('[data-row]');
             sale.items.splice(parseInt(row.dataset.row, 10), 1);
+            batchAutoFillPayment(sale, card);
             renderBatchSales();
         }
     } else if (e.target.closest('.bs-add-payment')) {
@@ -2368,6 +2370,7 @@ function handleBatchSalesChange(e) {
             item.productId = prod ? prod.id : null;
             item.price = prod ? parseFloat(prod.price) || 0 : 0;
         }
+        batchAutoFillPayment(sale, card);
         renderBatchSales();
     } else if (target.classList.contains('bs-discount-type')) {
         const item = sale.items[rowIndex];

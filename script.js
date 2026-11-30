@@ -2066,8 +2066,12 @@ function formatBatchNumber(value) {
     return (Number(value) || 0).toFixed(2).replace('.', ',');
 }
 
+function normalizeBatchSearch(value) {
+    return String(value == null ? '' : value).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+}
+
 function createBatchSaleItem(productId = null, price = 0) {
-    return { productId, quantity: 1, price, discountType: 'fixed', discount: 0 };
+    return { productId, quantity: 1, price, discountType: 'fixed', discount: 0, search: '' };
 }
 
 function createBatchPayment(method = 'Dinheiro', amount = 0) {
@@ -2085,11 +2089,14 @@ function createBatchSale() {
     return sale;
 }
 
-function batchProductOptions(selectedId) {
+function batchProductOptions(selectedId, search = '') {
+    const term = normalizeBatchSearch(search);
     let html = '<option value="">Selecione o produto</option>';
-    [...products].sort((a, b) => (a.name || '').localeCompare(b.name || '')).forEach(p => {
-        html += `<option value="${p.id}" ${String(p.id) === String(selectedId) ? 'selected' : ''}>${escapeImportHtml(p.name)}</option>`;
-    });
+    [...products].sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+        .filter(p => !term || normalizeBatchSearch(p.name).includes(term) || String(p.id) === String(selectedId))
+        .forEach(p => {
+            html += `<option value="${p.id}" ${String(p.id) === String(selectedId) ? 'selected' : ''}>${escapeImportHtml(p.name)}</option>`;
+        });
     return html;
 }
 
@@ -2201,16 +2208,19 @@ function renderBatchSales() {
 
     container.innerHTML = batchSales.map((sale, index) => {
         const itemsHtml = sale.items.map((item, row) => `
-            <div class="bs-product-row flex flex-wrap gap-2 items-center" data-row="${row}">
-                <select class="bs-product flex-1 min-w-[140px] border rounded p-1 text-sm bg-[var(--bg-secondary)]">${batchProductOptions(item.productId)}</select>
-                <input type="number" min="1" class="bs-qty w-16 border rounded p-1 text-sm text-right bg-[var(--bg-secondary)]" value="${item.quantity}" title="Quantidade">
-                <input type="text" inputmode="decimal" class="bs-price w-24 border rounded p-1 text-sm text-right bg-[var(--bg-secondary)]" value="${formatBatchNumber(item.price)}" title="Preço unitário">
-                <select class="bs-discount-type w-20 border rounded p-1 text-sm bg-[var(--bg-secondary)]" title="Tipo de desconto">
-                    <option value="fixed" ${item.discountType === 'fixed' ? 'selected' : ''}>R$</option>
-                    <option value="percentage" ${item.discountType === 'percentage' ? 'selected' : ''}>%</option>
-                </select>
-                <input type="text" inputmode="decimal" class="bs-discount w-20 border rounded p-1 text-sm text-right bg-[var(--bg-secondary)]" value="${formatBatchNumber(item.discount)}" title="Valor do desconto">
-                <button type="button" class="bs-remove-product text-[var(--danger-500)] hover:text-[var(--danger-600)] w-6" title="Remover produto"><i class="fas fa-times"></i></button>
+            <div class="bs-product-row flex flex-col gap-1 p-2 border border-[var(--border-color)] rounded bg-[var(--bg-primary)]" data-row="${row}">
+                <input type="text" class="bs-product-search w-full border rounded p-1 text-sm bg-[var(--bg-secondary)]" value="${escapeImportHtml(item.search || '')}" placeholder="Pesquisar produto..." title="Pesquisar produto">
+                <div class="flex flex-wrap gap-2 items-center">
+                    <select class="bs-product flex-1 min-w-[140px] border rounded p-1 text-sm bg-[var(--bg-secondary)]">${batchProductOptions(item.productId, item.search)}</select>
+                    <input type="number" min="1" class="bs-qty w-16 border rounded p-1 text-sm text-right bg-[var(--bg-secondary)]" value="${item.quantity}" title="Quantidade">
+                    <input type="text" inputmode="decimal" class="bs-price w-24 border rounded p-1 text-sm text-right bg-[var(--bg-secondary)]" value="${formatBatchNumber(item.price)}" title="Preço unitário">
+                    <select class="bs-discount-type w-20 border rounded p-1 text-sm bg-[var(--bg-secondary)]" title="Tipo de desconto">
+                        <option value="fixed" ${item.discountType === 'fixed' ? 'selected' : ''}>R$</option>
+                        <option value="percentage" ${item.discountType === 'percentage' ? 'selected' : ''}>%</option>
+                    </select>
+                    <input type="text" inputmode="decimal" class="bs-discount w-20 border rounded p-1 text-sm text-right bg-[var(--bg-secondary)]" value="${formatBatchNumber(item.discount)}" title="Valor do desconto">
+                    <button type="button" class="bs-remove-product text-[var(--danger-500)] hover:text-[var(--danger-600)] w-6" title="Remover produto"><i class="fas fa-times"></i></button>
+                </div>
             </div>`).join('');
 
         const paymentsHtml = sale.payments.map((payment, row) => `
@@ -2239,7 +2249,7 @@ function renderBatchSales() {
                         <button type="button" class="bs-add-product text-xs text-[var(--primary-600)] hover:underline"><i class="fas fa-plus"></i> Produto</button>
                     </div>
                     <div class="flex gap-2 text-[10px] text-[var(--text-tertiary)] pl-1">
-                        <span class="flex-1">Produto</span><span class="w-16 text-center">Qtd</span><span class="w-24 text-right">Preço</span><span class="w-20 text-center">Tipo</span><span class="w-20 text-right">Desc.</span><span class="w-6"></span>
+                        <span class="flex-1">Produto / Pesquisar</span><span class="w-16 text-center">Qtd</span><span class="w-24 text-right">Preço</span><span class="w-20 text-center">Tipo</span><span class="w-20 text-right">Desc.</span><span class="w-6"></span>
                     </div>
                     <div class="bs-products space-y-1">${itemsHtml}</div>
                 </div>
@@ -2318,6 +2328,20 @@ function handleBatchSalesInput(e) {
     if (!sale) return;
     const row = target.closest('[data-row]');
     const rowIndex = row ? parseInt(row.dataset.row, 10) : -1;
+
+    if (target.classList.contains('bs-product-search')) {
+        const item = sale.items[rowIndex];
+        if (!item) return;
+        item.search = target.value;
+        const select = row ? row.querySelector('.bs-product') : null;
+        if (select) {
+            const term = normalizeBatchSearch(item.search);
+            Array.from(select.options).forEach(option => {
+                option.hidden = !!term && !normalizeBatchSearch(option.textContent).includes(term) && option.value !== String(item.productId);
+            });
+        }
+        return;
+    }
 
     if (target.classList.contains('bs-qty')) {
         const item = sale.items[rowIndex];

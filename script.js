@@ -1936,7 +1936,7 @@ async function processSale(paymentDetails) {
 
         const customerId = document.getElementById('customer-select').value || 1;
 
-        const saleDate = paymentDetails.isRetroactive && paymentDetails.date ? localISOString(new Date(paymentDetails.date)) : localISOString();
+        const saleDate = paymentDetails.isRetroactive && paymentDetails.date ? localISOString(new Date(`${paymentDetails.date}T00:00:00`)) : localISOString();
         const transacaoId = Date.now(); 
 
         const itensParaDescricao = cart.items.map(item => ({

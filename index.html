@@ -1470,13 +1470,13 @@
     </div>
     
     <div id="modal-venda-detalhes" class="fixed inset-0 hidden items-center justify-center modal-backdrop">
-        <div class="modal w-[95%] max-w-md rounded-lg shadow-xl p-6 bg-[var(--bg-primary)]">
-            <h3 class="text-xl font-bold mb-4">Detalhes da Venda</h3>
+        <div class="modal w-[95%] max-w-md max-h-[90vh] flex flex-col rounded-lg shadow-xl p-6 bg-[var(--bg-primary)]">
+            <h3 class="text-xl font-bold mb-4 shrink-0">Detalhes da Venda</h3>
             
-            <div id="sale-details-content" class="space-y-2">
+            <div id="sale-details-content" class="flex-grow overflow-y-auto space-y-2 pr-1">
             </div>
 
-            <div class="flex justify-end mt-4 no-print">
+            <div class="flex justify-end mt-4 shrink-0 no-print">
                 <button id="print-details-btn" class="px-4 py-2 rounded bg-blue-600 text-white mr-2">Imprimir</button>
                 <button id="generate-details-img-btn" class="px-4 py-2 rounded bg-green-600 text-white mr-2">Comprovante</button>
                 <button class="close-modal-btn px-4 py-2 rounded bg-gray-300 text-gray-800">Fechar</button>

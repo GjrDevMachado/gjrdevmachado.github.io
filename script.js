@@ -34,6 +34,9 @@ let confirmCallback = null;
 let areEventListenersAdded = false;
 let productSalesReportData = null;
 let pendingImportSales = null;
+let batchSales = [];
+let batchSaleKey = 0;
+const BATCH_PAYMENT_METHODS = ['Dinheiro', 'Pix', 'Cartão de Crédito', 'Cartão de Débito'];
 
 // --- MÓDULO DE SERVIÇOS ---
 let serviceCategories = [];
@@ -2044,6 +2047,458 @@ function processSaleAsUnpaid() {
     const retroactiveDate = form.elements.retroactiveDate.value;
     processSale({ methods: [{ method: 'A Prazo', amount: 0, installments: 1 }], status: 'Não Pago', isRetroactive, date: retroactiveDate });
     closeModal('modal-payment');
+}
+
+function parseBatchNumber(value) {
+    return parseFloat(String(value == null ? '' : value).replace(',', '.')) || 0;
+}
+
+function formatBatchNumber(value) {
+    return (Number(value) || 0).toFixed(2).replace('.', ',');
+}
+
+function createBatchSaleItem(productId = null, price = 0) {
+    return { productId, quantity: 1, price, discountType: 'fixed', discount: 0 };
+}
+
+function createBatchPayment(method = 'Dinheiro', amount = 0) {
+    return { method, amount, installments: 1, received: amount, fee: 0 };
+}
+
+function createBatchSale() {
+    const firstProduct = [...products].sort((a, b) => (a.name || '').localeCompare(b.name || ''))[0];
+    return {
+        key: ++batchSaleKey,
+        customerId: 1,
+        items: [createBatchSaleItem(firstProduct ? firstProduct.id : null, firstProduct ? firstProduct.price : 0)],
+        payments: [createBatchPayment('Dinheiro', 0)]
+    };
+}
+
+function batchProductOptions(selectedId) {
+    let html = '<option value="">Selecione o produto</option>';
+    [...products].sort((a, b) => (a.name || '').localeCompare(b.name || '')).forEach(p => {
+        html += `<option value="${p.id}" ${String(p.id) === String(selectedId) ? 'selected' : ''}>${escapeImportHtml(p.name)}</option>`;
+    });
+    return html;
+}
+
+function batchMethodOptions(selectedMethod) {
+    return BATCH_PAYMENT_METHODS.map(m => `<option value="${m}" ${m === selectedMethod ? 'selected' : ''}>${m}</option>`).join('');
+}
+
+function batchCustomerOptions(selectedId) {
+    const sorted = [...customers].sort((a, b) => {
+        if (a.id === 1) return -1;
+        if (b.id === 1) return 1;
+        return (a.name || '').localeCompare(b.name || '');
+    });
+    let html = sorted.map(c => `<option value="${c.id}" ${String(c.id) === String(selectedId) ? 'selected' : ''}>${escapeImportHtml(c.name)}</option>`).join('');
+    if (!sorted.some(c => c.id === 1)) {
+        html = `<option value="1" ${String(selectedId) === '1' ? 'selected' : ''}>Cliente Balcão</option>` + html;
+    }
+    return html;
+}
+
+function batchFindSale(key) {
+    return batchSales.find(s => String(s.key) === String(key));
+}
+
+function batchSaleTotals(sale) {
+    let subtotal = 0;
+    let discount = 0;
+    let cost = 0;
+    const modes = new Set();
+    sale.items.forEach(item => {
+        const itemTotal = item.price * item.quantity;
+        const itemDiscount = item.discountType === 'percentage' ? itemTotal * item.discount / 100 : item.discount;
+        const prod = products.find(p => String(p.id) === String(item.productId));
+        subtotal += itemTotal;
+        discount += Math.max(0, Math.min(itemTotal, itemDiscount));
+        cost += (prod ? parseFloat(prod.cost) || 0 : 0) * item.quantity;
+        if (prod) modes.add(prod.modoCalculo || 'grafica');
+    });
+    discount = Math.min(discount, subtotal);
+    return { subtotal, discount, total: Math.max(0, subtotal - discount), cost, modes: [...modes] };
+}
+
+function batchSyncPayment(payment, row, source) {
+    if (!isCardMethod(payment.method)) {
+        payment.received = payment.amount;
+        payment.fee = 0;
+    } else if (source === 'fee') {
+        payment.received = Math.max(0, payment.amount - payment.fee);
+    } else {
+        payment.fee = Math.max(0, payment.amount - payment.received);
+    }
+    const receivedInput = row ? row.querySelector('.bs-pay-received') : null;
+    if (receivedInput && source !== 'received') receivedInput.value = formatBatchNumber(payment.received);
+    const feeInput = row ? row.querySelector('.bs-pay-fee') : null;
+    if (feeInput && source !== 'fee') feeInput.value = formatBatchNumber(payment.fee);
+}
+
+function batchAutoFillPayment(sale, card) {
+    if (sale.payments.length !== 1) return;
+    const payment = sale.payments[0];
+    payment.amount = batchSaleTotals(sale).total;
+    const amountInput = card.querySelector('.bs-pay-amount');
+    if (amountInput) amountInput.value = formatBatchNumber(payment.amount);
+    batchSyncPayment(payment, card.querySelector('.bs-payment-row'), 'amount');
+}
+
+function updateBatchSaleTotals(key) {
+    const card = document.querySelector(`.batch-sale-card[data-key="${key}"]`);
+    const sale = batchFindSale(key);
+    if (!card || !sale) return;
+    const total = batchSaleTotals(sale).total;
+    const totalEl = card.querySelector('.bs-total');
+    if (totalEl) totalEl.textContent = formatCurrency(total);
+    const sumEl = card.querySelector('.bs-payment-sum');
+    if (sumEl) {
+        const sum = sale.payments.reduce((s, p) => s + p.amount, 0);
+        if (Math.abs(sum - total) > 0.01) {
+            sumEl.textContent = `Pagos: ${formatCurrency(sum)} (difere do total)`;
+            sumEl.className = 'bs-payment-sum text-xs text-red-500';
+        } else {
+            sumEl.textContent = `Pagos: ${formatCurrency(sum)}`;
+            sumEl.className = 'bs-payment-sum text-xs text-[var(--text-secondary)]';
+        }
+    }
+    const feeEl = card.querySelector('.bs-fee-sum');
+    if (feeEl) {
+        const fees = sale.payments.reduce((s, p) => s + (isCardMethod(p.method) ? Math.max(0, p.amount - p.received) : 0), 0);
+        feeEl.textContent = `Taxas: ${formatCurrency(fees)} | Líquido: ${formatCurrency(Math.max(0, total - fees))}`;
+    }
+}
+
+function renderBatchSales() {
+    const container = document.getElementById('batch-sales-list');
+    if (!container) return;
+    if (batchSales.length === 0) {
+        container.innerHTML = '<p class="text-center text-[var(--text-secondary)] py-4">Nenhuma venda adicionada.</p>';
+        return;
+    }
+
+    container.innerHTML = batchSales.map((sale, index) => {
+        const itemsHtml = sale.items.map((item, row) => `
+            <div class="bs-product-row flex flex-wrap gap-2 items-center" data-row="${row}">
+                <select class="bs-product flex-1 min-w-[140px] border rounded p-1 text-sm bg-[var(--bg-secondary)]">${batchProductOptions(item.productId)}</select>
+                <input type="number" min="1" class="bs-qty w-16 border rounded p-1 text-sm text-right bg-[var(--bg-secondary)]" value="${item.quantity}" title="Quantidade">
+                <input type="text" inputmode="decimal" class="bs-price w-24 border rounded p-1 text-sm text-right bg-[var(--bg-secondary)]" value="${formatBatchNumber(item.price)}" title="Preço unitário">
+                <select class="bs-discount-type w-20 border rounded p-1 text-sm bg-[var(--bg-secondary)]" title="Tipo de desconto">
+                    <option value="fixed" ${item.discountType === 'fixed' ? 'selected' : ''}>R$</option>
+                    <option value="percentage" ${item.discountType === 'percentage' ? 'selected' : ''}>%</option>
+                </select>
+                <input type="text" inputmode="decimal" class="bs-discount w-20 border rounded p-1 text-sm text-right bg-[var(--bg-secondary)]" value="${formatBatchNumber(item.discount)}" title="Valor do desconto">
+                <button type="button" class="bs-remove-product text-[var(--danger-500)] hover:text-[var(--danger-600)] w-6" title="Remover produto"><i class="fas fa-times"></i></button>
+            </div>`).join('');
+
+        const paymentsHtml = sale.payments.map((payment, row) => `
+            <div class="bs-payment-row flex flex-col gap-1 p-2 border border-[var(--border-color)] rounded bg-[var(--bg-primary)]" data-row="${row}">
+                <div class="flex gap-2 items-center">
+                    <select class="bs-pay-method flex-1 border rounded p-1 text-sm bg-[var(--bg-secondary)]">${batchMethodOptions(payment.method)}</select>
+                    <input type="text" inputmode="decimal" class="bs-pay-amount w-24 border rounded p-1 text-sm text-right bg-[var(--bg-secondary)]" value="${formatBatchNumber(payment.amount)}" title="Valor do pagamento">
+                    <button type="button" class="bs-remove-payment text-[var(--danger-500)] hover:text-[var(--danger-600)] p-1" title="Remover forma de pagamento"><i class="fas fa-times"></i></button>
+                </div>
+                <div class="bs-pay-extras flex flex-wrap gap-3 pl-1 text-xs ${isCardMethod(payment.method) ? '' : 'hidden'}">
+                    <label class="flex items-center gap-1"><span class="text-[var(--text-secondary)]">Parcelas:</span><input type="number" min="1" class="bs-pay-installments w-14 border rounded p-1 bg-[var(--bg-secondary)]" value="${payment.installments}"></label>
+                    <label class="flex items-center gap-1"><span class="text-[var(--text-secondary)]">Valor Final R$:</span><input type="text" inputmode="decimal" class="bs-pay-received w-24 border rounded p-1 text-right bg-[var(--bg-secondary)]" value="${formatBatchNumber(payment.received)}"></label>
+                    <label class="flex items-center gap-1"><span class="text-[var(--text-secondary)]">Taxa R$:</span><input type="text" inputmode="decimal" class="bs-pay-fee w-20 border rounded p-1 text-right bg-[var(--bg-secondary)]" value="${formatBatchNumber(payment.fee)}"></label>
+                </div>
+            </div>`).join('');
+
+        return `
+            <div class="batch-sale-card border border-[var(--border-color)] rounded-lg p-3 bg-[var(--bg-tertiary)] space-y-2" data-key="${sale.key}">
+                <div class="flex justify-between items-center">
+                    <h4 class="font-bold text-sm">Venda ${index + 1}</h4>
+                    <button type="button" class="bs-remove-sale text-[var(--danger-500)] hover:text-[var(--danger-600)] text-sm" title="Remover venda"><i class="fas fa-trash-alt"></i> Remover</button>
+                </div>
+                <div>
+                    <label class="block text-xs text-[var(--text-secondary)] mb-1">Cliente</label>
+                    <select class="bs-customer w-full border rounded p-1 text-sm bg-[var(--bg-secondary)]">${batchCustomerOptions(sale.customerId)}</select>
+                </div>
+                <div>
+                    <div class="flex justify-between items-center mb-1">
+                        <span class="text-xs font-semibold text-[var(--text-secondary)]">Produtos</span>
+                        <button type="button" class="bs-add-product text-xs text-[var(--primary-600)] hover:underline"><i class="fas fa-plus"></i> Produto</button>
+                    </div>
+                    <div class="flex gap-2 text-[10px] text-[var(--text-tertiary)] pl-1">
+                        <span class="flex-1">Produto</span><span class="w-16 text-center">Qtd</span><span class="w-24 text-right">Preço</span><span class="w-20 text-center">Tipo</span><span class="w-20 text-right">Desc.</span><span class="w-6"></span>
+                    </div>
+                    <div class="bs-products space-y-1">${itemsHtml}</div>
+                </div>
+                <div>
+                    <div class="flex justify-between items-center mb-1">
+                        <span class="text-xs font-semibold text-[var(--text-secondary)]">Formas de Pagamento</span>
+                        <button type="button" class="bs-add-payment text-xs text-[var(--primary-600)] hover:underline"><i class="fas fa-plus"></i> Pagamento</button>
+                    </div>
+                    <div class="bs-payments space-y-1">${paymentsHtml}</div>
+                    <p class="bs-payment-sum text-xs text-[var(--text-secondary)] mt-1"></p>
+                    <p class="bs-fee-sum text-xs text-[var(--text-secondary)]"></p>
+                </div>
+                <div class="flex justify-between font-bold border-t border-[var(--border-color)] pt-2">
+                    <span>Total da Venda</span><span class="bs-total"></span>
+                </div>
+            </div>`;
+    }).join('');
+
+    batchSales.forEach(sale => updateBatchSaleTotals(sale.key));
+}
+
+function openBatchSalesModal() {
+    batchSales = [createBatchSale()];
+    const dateInput = document.getElementById('batch-sale-date');
+    if (dateInput) dateInput.value = localDateString();
+    renderBatchSales();
+    openModal('modal-venda-em-lote');
+}
+
+function handleBatchSalesClick(e) {
+    const card = e.target.closest('.batch-sale-card');
+    if (!card) return;
+    const sale = batchFindSale(card.dataset.key);
+    if (!sale) return;
+
+    if (e.target.closest('.bs-add-product')) {
+        const firstProduct = [...products].sort((a, b) => (a.name || '').localeCompare(b.name || ''))[0];
+        sale.items.push(createBatchSaleItem(firstProduct ? firstProduct.id : null, firstProduct ? firstProduct.price : 0));
+        renderBatchSales();
+    } else if (e.target.closest('.bs-remove-product')) {
+        if (sale.items.length > 1) {
+            const row = e.target.closest('[data-row]');
+            sale.items.splice(parseInt(row.dataset.row, 10), 1);
+            renderBatchSales();
+        }
+    } else if (e.target.closest('.bs-add-payment')) {
+        sale.payments.push(createBatchPayment('Pix', 0));
+        renderBatchSales();
+    } else if (e.target.closest('.bs-remove-payment')) {
+        const row = e.target.closest('[data-row]');
+        const index = parseInt(row.dataset.row, 10);
+        if (sale.payments.length > 1) sale.payments.splice(index, 1);
+        else sale.payments[index] = createBatchPayment('Dinheiro', 0);
+        renderBatchSales();
+    } else if (e.target.closest('.bs-remove-sale')) {
+        batchSales = batchSales.filter(s => s.key !== sale.key);
+        renderBatchSales();
+    }
+}
+
+function handleBatchSalesInput(e) {
+    const target = e.target;
+    const card = target.closest('.batch-sale-card');
+    if (!card) return;
+    const sale = batchFindSale(card.dataset.key);
+    if (!sale) return;
+    const row = target.closest('[data-row]');
+    const rowIndex = row ? parseInt(row.dataset.row, 10) : -1;
+
+    if (target.classList.contains('bs-qty')) {
+        const item = sale.items[rowIndex];
+        if (item) item.quantity = Math.max(1, parseInt(target.value, 10) || 1);
+        batchAutoFillPayment(sale, card);
+    } else if (target.classList.contains('bs-price')) {
+        const item = sale.items[rowIndex];
+        if (item) item.price = Math.max(0, parseBatchNumber(target.value));
+        batchAutoFillPayment(sale, card);
+    } else if (target.classList.contains('bs-discount')) {
+        const item = sale.items[rowIndex];
+        if (item) item.discount = Math.max(0, parseBatchNumber(target.value));
+        batchAutoFillPayment(sale, card);
+    } else if (target.classList.contains('bs-pay-amount')) {
+        const payment = sale.payments[rowIndex];
+        if (payment) {
+            payment.amount = Math.max(0, parseBatchNumber(target.value));
+            batchSyncPayment(payment, row, 'amount');
+        }
+    } else if (target.classList.contains('bs-pay-received')) {
+        const payment = sale.payments[rowIndex];
+        if (payment) {
+            payment.received = Math.max(0, parseBatchNumber(target.value));
+            batchSyncPayment(payment, row, 'received');
+        }
+    } else if (target.classList.contains('bs-pay-fee')) {
+        const payment = sale.payments[rowIndex];
+        if (payment) {
+            payment.fee = Math.max(0, parseBatchNumber(target.value));
+            batchSyncPayment(payment, row, 'fee');
+        }
+    } else if (target.classList.contains('bs-pay-installments')) {
+        const payment = sale.payments[rowIndex];
+        if (payment) payment.installments = Math.max(1, parseInt(target.value, 10) || 1);
+    } else {
+        return;
+    }
+    updateBatchSaleTotals(sale.key);
+}
+
+function handleBatchSalesChange(e) {
+    const target = e.target;
+    const card = target.closest('.batch-sale-card');
+    if (!card) return;
+    const sale = batchFindSale(card.dataset.key);
+    if (!sale) return;
+    const row = target.closest('[data-row]');
+    const rowIndex = row ? parseInt(row.dataset.row, 10) : -1;
+
+    if (target.classList.contains('bs-product')) {
+        const item = sale.items[rowIndex];
+        const prod = products.find(p => String(p.id) === String(target.value));
+        if (item) {
+            item.productId = prod ? prod.id : null;
+            item.price = prod ? parseFloat(prod.price) || 0 : 0;
+        }
+        renderBatchSales();
+    } else if (target.classList.contains('bs-discount-type')) {
+        const item = sale.items[rowIndex];
+        if (item) item.discountType = target.value;
+        updateBatchSaleTotals(sale.key);
+    } else if (target.classList.contains('bs-customer')) {
+        sale.customerId = parseInt(target.value, 10) || 1;
+    } else if (target.classList.contains('bs-pay-method')) {
+        const payment = sale.payments[rowIndex];
+        if (payment) {
+            payment.method = target.value;
+            payment.received = payment.amount;
+            payment.fee = 0;
+        }
+        renderBatchSales();
+    }
+}
+
+function collectBatchSales() {
+    const dateInput = document.getElementById('batch-sale-date');
+    const date = dateInput ? dateInput.value : '';
+    const errors = [];
+    if (!date) errors.push('Informe a data das vendas.');
+    if (batchSales.length === 0) errors.push('Adicione pelo menos uma venda.');
+    const sales = [];
+
+    batchSales.forEach((sale, index) => {
+        const totals = batchSaleTotals(sale);
+        const items = sale.items.filter(item => item.productId && products.some(p => String(p.id) === String(item.productId)) && item.quantity > 0);
+        if (items.length === 0) errors.push(`Venda ${index + 1}: selecione pelo menos um produto.`);
+        if (totals.total <= 0) errors.push(`Venda ${index + 1}: o total deve ser maior que zero.`);
+
+        const methods = sale.payments.filter(payment => payment.amount > 0).map(payment => {
+            const amount = payment.amount;
+            const isCard = isCardMethod(payment.method);
+            const received = isCard ? Math.max(0, Math.min(amount, payment.received)) : amount;
+            const fee = isCard ? Math.max(0, amount - received) : 0;
+            return {
+                method: payment.method,
+                amount,
+                installments: isCard ? Math.max(1, parseInt(payment.installments, 10) || 1) : 1,
+                received,
+                fee,
+                feePct: amount > 0 ? fee / amount * 100 : 0
+            };
+        });
+        if (methods.length === 0) errors.push(`Venda ${index + 1}: informe pelo menos uma forma de pagamento com valor.`);
+        const paidTotal = methods.reduce((sum, m) => sum + m.amount, 0);
+        if (Math.abs(paidTotal - totals.total) > 0.01) {
+            errors.push(`Venda ${index + 1}: a soma dos pagamentos (${formatCurrency(paidTotal)}) difere do total (${formatCurrency(totals.total)}).`);
+        }
+        sales.push({ date, customerId: sale.customerId || 1, items, totals, methods });
+    });
+
+    return { sales, errors };
+}
+
+async function saveBatchSales() {
+    const { sales, errors } = collectBatchSales();
+    if (errors.length > 0) {
+        showToast(errors[0], 'error');
+        return;
+    }
+
+    toggleLoading(true);
+    try {
+        const usedIds = new Set(transactions.map(t => t.id));
+        let baseId = Date.now();
+        const nextId = () => {
+            let id;
+            do { id = ++baseId; } while (usedIds.has(id));
+            usedIds.add(id);
+            return id;
+        };
+
+        const transacoesRows = [];
+        const itensRows = [];
+        const saleDate = localISOString(new Date(`${sales[0].date}T00:00:00`));
+
+        sales.forEach(sale => {
+            const transacaoId = nextId();
+            let subtotal = 0;
+            let totalDiscount = 0;
+            let totalCost = 0;
+            const descricaoItens = [];
+            const modes = new Set();
+
+            sale.items.forEach(item => {
+                const prod = products.find(p => String(p.id) === String(item.productId));
+                const itemTotal = item.price * item.quantity;
+                const rawDiscount = item.discountType === 'percentage' ? itemTotal * item.discount / 100 : item.discount;
+                const discountValue = Math.max(0, Math.min(itemTotal, rawDiscount));
+                const itemCost = parseFloat(prod.cost) || 0;
+                subtotal += itemTotal;
+                totalDiscount += discountValue;
+                totalCost += itemCost * item.quantity;
+                modes.add(prod.modoCalculo || 'grafica');
+                descricaoItens.push({
+                    id: prod.id, name: prod.name, price: item.price, quantity: item.quantity,
+                    cost: itemCost, discount: { type: item.discountType, value: item.discount }
+                });
+                itensRows.push({
+                    transacao_id: transacaoId, produto_id: prod.id, quantidade: item.quantity,
+                    preco_unitario: item.price, desconto_item: discountValue
+                });
+            });
+
+            const total = Math.max(0, subtotal - totalDiscount);
+            sale.methods.forEach(method => {
+                if (method.received < method.amount) totalCost += method.amount - method.received;
+            });
+
+            transacoesRows.push({
+                id: transacaoId,
+                tipo: 'venda',
+                cliente_id: sale.customerId || 1,
+                valor_total: total,
+                custo_total: totalCost,
+                desconto_geral: 0,
+                descricao: JSON.stringify(descricaoItens),
+                metodo_pagamento: JSON.stringify(sale.methods),
+                parcelas: Math.max(...sale.methods.map(m => m.installments), 1),
+                status: 'Pago',
+                data_venda: saleDate,
+                modo_calculo: modes.size === 1 ? [...modes][0] : 'misto'
+            });
+        });
+
+        const CHUNK = 50;
+        for (let i = 0; i < transacoesRows.length; i += CHUNK) {
+            const { error } = await supabaseClient.from('transacoes').insert(transacoesRows.slice(i, i + CHUNK));
+            if (error) throw error;
+        }
+        for (let i = 0; i < itensRows.length; i += CHUNK) {
+            const { error } = await supabaseClient.from('itens_transacao').insert(itensRows.slice(i, i + CHUNK));
+            if (error) throw error;
+        }
+
+        await loadDataFromSupabase();
+        renderDashboard();
+        updateCashBalance();
+        batchSales = [];
+        renderBatchSales();
+        closeModal('modal-venda-em-lote');
+        showToast(`${transacoesRows.length} venda(s) em lote registada(s) com sucesso!`, 'success');
+    } catch (error) {
+        console.error('Erro ao salvar venda em lote:', error);
+        showToast('Erro ao gravar as vendas no banco.', 'error');
+    } finally {
+        toggleLoading(false);
+    }
 }
 
 function addRawMaterial(name, stock, unit, totalCost, supplier, receiptDate) {
@@ -5961,6 +6416,12 @@ safeAddListener('produto-form', 'submit', function(e) {
     safeAddListener('process-unpaid-sale-btn', 'click', processSaleAsUnpaid);
     safeAddListener('apply-general-discount-btn', 'click', () => openDiscountModal());
     safeAddListener('retroactive-sale-toggle', 'change', function() { document.getElementById('retroactive-date-group').classList.toggle('hidden', !this.checked); });
+    safeAddListener('open-batch-sales-btn', 'click', openBatchSalesModal);
+    safeAddListener('batch-add-sale-btn', 'click', () => { batchSales.push(createBatchSale()); renderBatchSales(); });
+    safeAddListener('batch-save-btn', 'click', saveBatchSales);
+    safeAddListener('batch-sales-list', 'click', handleBatchSalesClick);
+    safeAddListener('batch-sales-list', 'input', handleBatchSalesInput);
+    safeAddListener('batch-sales-list', 'change', handleBatchSalesChange);
     safeAddListener('print-receipt-btn', 'click', window.print);
     safeAddListener('print-details-btn', 'click', window.print);
     safeAddListener('generate-img-btn', 'click', generateReceiptImage);

@@ -59,7 +59,7 @@
         .badge-debito { background-color: #ede9fe; color: #5b21b6; }
         
         #modal-relatorios { z-index: 105; }
-        #modal-edit-produto, #modal-edit-materiaprima, #modal-edit-cliente, #modal-venda-antiga, #modal-importar-vendas, #modal-edit-categoria, #modal-edit-product-list { z-index: 110; }
+        #modal-edit-produto, #modal-edit-materiaprima, #modal-edit-cliente, #modal-venda-antiga, #modal-venda-em-lote, #modal-importar-vendas, #modal-edit-categoria, #modal-edit-product-list { z-index: 110; }
         #modal-cliente-detalhes { z-index: 115; }
         #modal-venda-detalhes, #modal-edit-venda, #modal-desconto, #modal-contas-receber { z-index: 120; }
         #modal-receber-pagamento { z-index: 125; }
@@ -297,6 +297,7 @@
                             <button data-modal-id="modal-materiaprima" class="open-modal-btn bg-[var(--secondary-600)] text-white px-3 py-2 text-sm sm:px-4 rounded-lg shadow hover:bg-[var(--secondary-700)] transition flex items-center gap-2"><i class="fas fa-boxes-stacked"></i> Estoque</button>
                             <button data-modal-id="modal-clientes" class="open-modal-btn bg-purple-600 text-white px-3 py-2 text-sm sm:px-4 rounded-lg shadow hover:bg-purple-700 transition flex items-center gap-2"><i class="fas fa-users"></i> Clientes</button>
                             <button data-modal-id="modal-contas-receber" class="open-modal-btn bg-orange-500 text-white px-3 py-2 text-sm sm:px-4 rounded-lg shadow hover:bg-orange-600 transition flex items-center gap-2"><i class="fas fa-file-invoice-dollar"></i> A Receber</button>
+                            <button id="open-batch-sales-btn" class="bg-indigo-600 text-white px-3 py-2 text-sm sm:px-4 rounded-lg shadow hover:bg-indigo-700 transition flex items-center gap-2"><i class="fas fa-clock-rotate-left"></i> Venda em Lote</button>
                         </div>
                         
                         <div class="mb-2 relative">
@@ -1392,6 +1393,25 @@
                     <button type="button" class="close-modal-btn w-full px-4 py-2 rounded bg-gray-300 text-gray-800">Voltar</button>
                 </div>
             </form>
+        </div>
+    </div>
+
+    <div id="modal-venda-em-lote" class="fixed inset-0 hidden items-center justify-center modal-backdrop">
+        <div class="modal w-full max-w-5xl max-h-[90vh] flex flex-col rounded-lg shadow-xl p-6 bg-[var(--bg-primary)]">
+            <h3 class="text-xl font-bold mb-1">Lançar Venda em Lote</h3>
+            <p class="text-xs text-[var(--text-secondary)] mb-3">Lance várias vendas da mesma data. Informe os produtos e, em cada venda, as formas de pagamento com suas taxas. Vendas em lote não alteram o saldo do caixa.</p>
+            <div class="mb-3">
+                <label for="batch-sale-date" class="block text-sm font-medium mb-1">Data das Vendas</label>
+                <input type="date" id="batch-sale-date" class="w-full border rounded p-2 bg-[var(--bg-secondary)]">
+            </div>
+            <div id="batch-sales-list" class="flex-grow overflow-y-auto space-y-3 border-t border-[var(--border-color)] pt-3"></div>
+            <div class="flex flex-wrap gap-2 mt-3">
+                <button type="button" id="batch-add-sale-btn" class="px-3 py-2 rounded border-2 border-[var(--primary-600)] text-[var(--primary-600)] text-sm hover:bg-[var(--primary-600)] hover:text-white transition"><i class="fas fa-plus-circle"></i> Adicionar Venda</button>
+            </div>
+            <div class="flex justify-end gap-3 mt-4 border-t border-[var(--border-color)] pt-4">
+                <button type="button" class="close-modal-btn px-4 py-2 rounded bg-gray-300 text-gray-800">Cancelar</button>
+                <button type="button" id="batch-save-btn" class="px-4 py-2 rounded bg-green-600 text-white font-bold hover:bg-green-700">Salvar Vendas</button>
+            </div>
         </div>
     </div>
     

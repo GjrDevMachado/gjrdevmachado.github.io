@@ -2510,10 +2510,19 @@ async function saveBatchSales() {
         await loadDataFromSupabase();
         renderDashboard();
         updateCashBalance();
+
+        const savedDate = sales[0].date;
+        const dateFromInput = document.getElementById('report-date-from');
+        const dateToInput = document.getElementById('report-date-to');
+        if (dateFromInput) dateFromInput.value = savedDate;
+        if (dateToInput) dateToInput.value = savedDate;
+        reportFilters.dateFrom = new Date(`${savedDate}T00:00:00`);
+        reportFilters.dateTo = new Date(`${savedDate}T23:59:59`);
+
         batchSales = [];
         renderBatchSales();
         closeModal('modal-venda-em-lote');
-        showToast(`${transacoesRows.length} venda(s) em lote registada(s) com sucesso!`, 'success');
+        showToast(`${transacoesRows.length} venda(s) em lote registada(s). Filtro do relatório ajustado para ${savedDate}.`, 'success');
     } catch (error) {
         console.error('Erro ao salvar venda em lote:', error);
         showToast('Erro ao gravar as vendas no banco.', 'error');

@@ -2100,6 +2100,17 @@ function batchProductOptions(selectedId, search = '') {
     return html;
 }
 
+function batchProductSuggestions(item) {
+    const term = normalizeBatchSearch(item.search || '');
+    if (!term) return '';
+    return [...products]
+        .filter(p => normalizeBatchSearch(p.name).includes(term))
+        .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+        .slice(0, 50)
+        .map(p => `<button type="button" class="bs-product-option w-full text-left px-2 py-1 text-sm hover:bg-[var(--bg-secondary)]" data-id="${p.id}">${escapeImportHtml(p.name)}</button>`)
+        .join('');
+}
+
 function batchMethodOptions(selectedMethod) {
     return BATCH_PAYMENT_METHODS.map(m => `<option value="${m}" ${m === selectedMethod ? 'selected' : ''}>${m}</option>`).join('');
 }
@@ -2209,9 +2220,12 @@ function renderBatchSales() {
     container.innerHTML = batchSales.map((sale, index) => {
         const itemsHtml = sale.items.map((item, row) => `
             <div class="bs-product-row flex flex-col gap-1 p-2 border border-[var(--border-color)] rounded bg-[var(--bg-primary)]" data-row="${row}">
-                <input type="text" class="bs-product-search w-full border rounded p-1 text-sm bg-[var(--bg-secondary)]" value="${escapeImportHtml(item.search || '')}" placeholder="Pesquisar produto..." title="Pesquisar produto">
                 <div class="flex flex-wrap gap-2 items-center">
-                    <select class="bs-product flex-1 min-w-[140px] border rounded p-1 text-sm bg-[var(--bg-secondary)]">${batchProductOptions(item.productId, item.search)}</select>
+                    <div class="relative flex-1 min-w-[140px]">
+                        <input type="text" class="bs-product-search w-full border rounded p-1 text-sm bg-[var(--bg-secondary)]" value="${escapeImportHtml(item.search || '')}" placeholder="Pesquisar produto..." title="Pesquisar produto" autocomplete="off">
+                        <div class="bs-product-suggestions hidden absolute z-20 left-0 right-0 top-full mt-1 max-h-48 overflow-y-auto border rounded bg-[var(--bg-primary)] shadow-lg">${batchProductSuggestions(item)}</div>
+                        <select class="bs-product w-full mt-1 border rounded p-1 text-sm bg-[var(--bg-secondary)]">${batchProductOptions(item.productId, item.search)}</select>
+                    </div>
                     <input type="number" min="1" class="bs-qty w-16 border rounded p-1 text-sm text-right bg-[var(--bg-secondary)]" value="${item.quantity}" title="Quantidade">
                     <input type="text" inputmode="decimal" class="bs-price w-24 border rounded p-1 text-sm text-right bg-[var(--bg-secondary)]" value="${formatBatchNumber(item.price)}" title="Preço unitário">
                     <select class="bs-discount-type w-20 border rounded p-1 text-sm bg-[var(--bg-secondary)]" title="Tipo de desconto">
@@ -2287,6 +2301,21 @@ function handleBatchSalesClick(e) {
     const sale = batchFindSale(card.dataset.key);
     if (!sale) return;
 
+    const productOption = e.target.closest('.bs-product-option');
+    if (productOption) {
+        const productRow = productOption.closest('[data-row]');
+        const item = productRow ? sale.items[parseInt(productRow.dataset.row, 10)] : null;
+        const prod = products.find(p => String(p.id) === String(productOption.dataset.id));
+        if (item && prod) {
+            item.productId = prod.id;
+            item.price = parseFloat(prod.price) || 0;
+            item.search = prod.name;
+            batchAutoFillPayment(sale, card);
+            renderBatchSales();
+        }
+        return;
+    }
+
     if (e.target.closest('.bs-add-product')) {
         const firstProduct = [...products].sort((a, b) => (a.name || '').localeCompare(b.name || ''))[0];
         sale.items.push(createBatchSaleItem(firstProduct ? firstProduct.id : null, firstProduct ? firstProduct.price : 0));
@@ -2339,6 +2368,11 @@ function handleBatchSalesInput(e) {
             Array.from(select.options).forEach(option => {
                 option.hidden = !!term && !normalizeBatchSearch(option.textContent).includes(term) && option.value !== String(item.productId);
             });
+        }
+        const suggestions = row ? row.querySelector('.bs-product-suggestions') : null;
+        if (suggestions) {
+            suggestions.innerHTML = batchProductSuggestions(item);
+            suggestions.classList.toggle('hidden', !suggestions.innerHTML);
         }
         return;
     }
@@ -2416,6 +2450,13 @@ function handleBatchSalesChange(e) {
         }
         renderBatchSales();
     }
+}
+
+function handleBatchSalesFocusOut(e) {
+    if (!e.target.classList || !e.target.classList.contains('bs-product-search')) return;
+    const row = e.target.closest('[data-row]');
+    const suggestions = row ? row.querySelector('.bs-product-suggestions') : null;
+    if (suggestions) setTimeout(() => suggestions.classList.add('hidden'), 150);
 }
 
 function collectBatchSales() {
@@ -6485,6 +6526,7 @@ safeAddListener('produto-form', 'submit', function(e) {
     safeAddListener('batch-sales-list', 'click', handleBatchSalesClick);
     safeAddListener('batch-sales-list', 'input', handleBatchSalesInput);
     safeAddListener('batch-sales-list', 'change', handleBatchSalesChange);
+    safeAddListener('batch-sales-list', 'focusout', handleBatchSalesFocusOut);
     safeAddListener('print-receipt-btn', 'click', window.print);
     safeAddListener('print-details-btn', 'click', window.print);
     safeAddListener('generate-img-btn', 'click', generateReceiptImage);

@@ -2067,12 +2067,14 @@ function createBatchPayment(method = 'Dinheiro', amount = 0) {
 
 function createBatchSale() {
     const firstProduct = [...products].sort((a, b) => (a.name || '').localeCompare(b.name || ''))[0];
-    return {
+    const sale = {
         key: ++batchSaleKey,
         customerId: 1,
         items: [createBatchSaleItem(firstProduct ? firstProduct.id : null, firstProduct ? firstProduct.price : 0)],
         payments: [createBatchPayment('Dinheiro', 0)]
     };
+    batchEnsurePaymentAmount(sale, sale.payments[0], null);
+    return sale;
 }
 
 function batchProductOptions(selectedId) {
@@ -2120,6 +2122,16 @@ function batchSaleTotals(sale) {
     });
     discount = Math.min(discount, subtotal);
     return { subtotal, discount, total: Math.max(0, subtotal - discount), cost, modes: [...modes] };
+}
+
+function batchEnsurePaymentAmount(sale, payment, card) {
+    if (payment.amount > 0) return;
+    const others = sale.payments.reduce((sum, p) => sum + (p === payment ? 0 : p.amount), 0);
+    payment.amount = Math.max(0, batchSaleTotals(sale).total - others);
+    const index = sale.payments.indexOf(payment);
+    const row = card && index >= 0 ? card.querySelector(`.bs-payment-row[data-row="${index}"]`) : null;
+    const amountInput = row ? row.querySelector('.bs-pay-amount') : null;
+    if (amountInput) amountInput.value = formatBatchNumber(payment.amount);
 }
 
 function batchSyncPayment(payment, row, source) {
@@ -2270,13 +2282,19 @@ function handleBatchSalesClick(e) {
             renderBatchSales();
         }
     } else if (e.target.closest('.bs-add-payment')) {
-        sale.payments.push(createBatchPayment('Pix', 0));
+        const others = sale.payments.reduce((sum, p) => sum + p.amount, 0);
+        const amount = Math.max(0, batchSaleTotals(sale).total - others);
+        sale.payments.push(createBatchPayment('Pix', amount));
         renderBatchSales();
     } else if (e.target.closest('.bs-remove-payment')) {
         const row = e.target.closest('[data-row]');
         const index = parseInt(row.dataset.row, 10);
-        if (sale.payments.length > 1) sale.payments.splice(index, 1);
-        else sale.payments[index] = createBatchPayment('Dinheiro', 0);
+        if (sale.payments.length > 1) {
+            sale.payments.splice(index, 1);
+        } else {
+            sale.payments[index] = createBatchPayment('Dinheiro', 0);
+            batchEnsurePaymentAmount(sale, sale.payments[index], null);
+        }
         renderBatchSales();
     } else if (e.target.closest('.bs-remove-sale')) {
         batchSales = batchSales.filter(s => s.key !== sale.key);
@@ -2314,12 +2332,14 @@ function handleBatchSalesInput(e) {
     } else if (target.classList.contains('bs-pay-received')) {
         const payment = sale.payments[rowIndex];
         if (payment) {
+            batchEnsurePaymentAmount(sale, payment, card);
             payment.received = Math.max(0, parseBatchNumber(target.value));
             batchSyncPayment(payment, row, 'received');
         }
     } else if (target.classList.contains('bs-pay-fee')) {
         const payment = sale.payments[rowIndex];
         if (payment) {
+            batchEnsurePaymentAmount(sale, payment, card);
             payment.fee = Math.max(0, parseBatchNumber(target.value));
             batchSyncPayment(payment, row, 'fee');
         }
@@ -2359,6 +2379,7 @@ function handleBatchSalesChange(e) {
         const payment = sale.payments[rowIndex];
         if (payment) {
             payment.method = target.value;
+            batchEnsurePaymentAmount(sale, payment, card);
             payment.received = payment.amount;
             payment.fee = 0;
         }

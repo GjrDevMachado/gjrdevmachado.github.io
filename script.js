@@ -6975,11 +6975,16 @@ function renderResultadoVendaLojista() {
     const renderCenario = (canal, ids) => {
         const margem = Math.min(99, Math.max(0, getMargemPadraoCanal(canal)));
         const sugestao = meuCusto / (1 - margem / 100);
-        const digitado = getCustoLoja(canal);
-        const custoLoja = digitado > 0 ? digitado : sugestao;
         const inputId = canal === 'consignacao' ? 'orc-b2b-custo-loja-consignacao' : 'orc-b2b-custo-loja-venda-direta';
         const input = document.getElementById(inputId);
-        if (input) input.placeholder = formatCurrency(sugestao);
+        const autoId = canal === 'consignacao' ? '_orcB2BAutoConsignacao' : '_orcB2BAutoVendaDireta';
+        if (input) {
+            input.placeholder = formatCurrency(sugestao);
+            const digitado = parseFloat(String(input.value || '').replace(',', '.'));
+            const isManual = input._orcB2BManual === true;
+            if (!isManual) input.value = sugestao.toFixed(2);
+        }
+        const custoLoja = getCustoLoja(canal) || sugestao;
 
         const lucroLoja = valorVenda - custoLoja;
         const percentualLoja = valorVenda > 0 ? (lucroLoja / valorVenda) * 100 : 0;
@@ -9888,13 +9893,10 @@ function addOrcamentoEventListeners() {
     o('orc-maquinas-ativas', 'input', calculateBudget);
 
     o('orc-venda-lojista-check', 'change', toggleVendaLojistaUI);
-    o('orc-b2b-margem-consignacao', 'input', renderResultadoVendaLojista);
-    o('orc-b2b-margem-venda-direta', 'input', renderResultadoVendaLojista);
-    o('orc-b2b-custo-loja-consignacao', 'input', renderResultadoVendaLojista);
-    o('orc-b2b-custo-loja-venda-direta', 'input', function() {
-        orcPrecoFinalLojistaChanged = true;
-        renderResultadoVendaLojista();
-    });
+    o('orc-b2b-margem-consignacao', 'input', function() { const el = document.getElementById('orc-b2b-custo-loja-consignacao'); if (el) el._orcB2BManual = false; renderResultadoVendaLojista(); });
+    o('orc-b2b-margem-venda-direta', 'input', function() { const el = document.getElementById('orc-b2b-custo-loja-venda-direta'); if (el) el._orcB2BManual = false; renderResultadoVendaLojista(); });
+    o('orc-b2b-custo-loja-consignacao', 'input', function() { this._orcB2BManual = true; renderResultadoVendaLojista(); });
+    o('orc-b2b-custo-loja-venda-direta', 'input', function() { this._orcB2BManual = true; orcPrecoFinalLojistaChanged = true; renderResultadoVendaLojista(); });
     o('orc-vl-restaurar-padroes', 'click', restaurarPadroesVendaLojista);
 
     ['orc-aluguel', 'orc-internet', 'orc-mei', 'orc-outros', 'orc-horas-dia', 'orc-dias-mes'].forEach(id => {

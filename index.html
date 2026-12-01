@@ -551,36 +551,45 @@
                                     </div>
                                 </div>
                                 <div class="border-t pt-3 mt-3 space-y-2">
-                                    <div class="flex justify-between items-center">
-                                        <h4 class="font-semibold text-sm"><i class="fas fa-store text-purple-500 mr-1"></i> Canal de Venda</h4>
-                                        <button data-modal-id="modal-venda-lojista-config" class="open-modal-btn text-purple-500 hover:text-purple-700 text-xs" title="Configurar margens e quantidade minima"><i class="fas fa-cog"></i> Configurar</button>
-                                    </div>
                                     <label class="flex items-center gap-2 cursor-pointer">
                                         <input type="checkbox" id="orc-venda-lojista-check" class="w-4 h-4 text-purple-600 border-gray-300 rounded focus:ring-purple-500">
-                                        <span class="text-sm font-medium">Venda para Lojista (atacado)</span>
+                                        <span class="text-sm font-medium"><i class="fas fa-handshake text-purple-500 mr-1"></i> B2B</span>
                                     </label>
-                                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div id="orc-b2b-margens" class="hidden grid grid-cols-2 gap-3">
                                         <div>
-                                            <label class="block font-medium mb-1 text-xs">Canal</label>
-                                            <select id="orc-canal-venda" class="w-full border rounded p-2 bg-[var(--bg-secondary)] text-sm">
-                                                <option value="venda_direta">Venda Direta</option>
-                                                <option value="consignacao">Consignação</option>
-                                            </select>
+                                            <label class="block font-medium mb-1 text-xs">Margem Consignação (%)</label>
+                                            <input type="number" id="orc-b2b-margem-consignacao" value="20" min="0" max="99" step="0.1" class="w-full border rounded p-2 bg-[var(--bg-secondary)] text-sm">
                                         </div>
                                         <div>
-                                            <label class="block font-medium mb-1 text-xs">Margem do Canal (%)</label>
-                                            <div class="flex gap-1">
-                                                <input type="number" id="orc-margem-canal" value="25" min="0" step="0.1" class="w-full border rounded p-2 bg-[var(--bg-secondary)] text-sm">
-                                                <button type="button" id="orc-margem-canal-reset" class="px-2 border rounded bg-[var(--bg-tertiary)] text-purple-600 hover:bg-purple-100" title="Usar margem padrao configurada"><i class="fas fa-rotate-left"></i></button>
+                                            <label class="block font-medium mb-1 text-xs">Margem Venda Direta (%)</label>
+                                            <input type="number" id="orc-b2b-margem-venda-direta" value="30" min="0" max="99" step="0.1" class="w-full border rounded p-2 bg-[var(--bg-secondary)] text-sm">
+                                        </div>
+                                    </div>
+                                    <div id="orc-lojista-resultados" class="hidden mt-3 border-t-2 border-purple-300 dark:border-purple-700 pt-3">
+                                        <h4 class="text-sm font-bold text-purple-600 mb-2"><i class="fas fa-handshake mr-1"></i> Resultados B2B</h4>
+                                        <div class="grid grid-cols-1 gap-3 text-sm">
+                                            <div class="space-y-1 bg-purple-50 dark:bg-purple-900/20 rounded p-2">
+                                                <h5 class="font-bold text-purple-700 dark:text-purple-300">Consignação</h5>
+                                                <div class="flex justify-between"><span>Meu custo</span><span id="orc-b2b-custo-consignacao" class="font-semibold text-red-600">R$ 0,00</span></div>
+                                                <div class="flex justify-between"><span>Valor de venda</span><span id="orc-b2b-venda-consignacao" class="font-semibold">R$ 0,00</span></div>
+                                                <div class="flex justify-between items-center"><span>Custo loja</span><input type="text" inputmode="decimal" id="orc-b2b-custo-loja-consignacao" placeholder="automático" class="w-28 border rounded p-1 text-right font-bold text-purple-700 bg-[var(--bg-secondary)]"></div>
+                                                <div class="flex justify-between"><span>Lucro loja</span><span id="orc-b2b-lucro-consignacao" class="font-semibold text-green-600">R$ 0,00</span></div>
+                                                <div class="flex justify-between"><span>% loja</span><span id="orc-b2b-percentual-consignacao" class="font-semibold text-green-600">0,00%</span></div>
+                                                <div class="flex justify-between"><span>Meu lucro</span><span id="orc-b2b-meu-lucro-consignacao" class="font-semibold text-green-600">R$ 0,00</span></div>
+                                                <div class="flex justify-between"><span>% meu lucro</span><span id="orc-b2b-percentual-meu-lucro-consignacao" class="font-semibold text-green-600">0,00%</span></div>
+                                            </div>
+                                            <div class="space-y-1 bg-purple-50 dark:bg-purple-900/20 rounded p-2">
+                                                <h5 class="font-bold text-purple-700 dark:text-purple-300">Venda Direta</h5>
+                                                <div class="flex justify-between"><span>Meu custo</span><span id="orc-b2b-custo-venda-direta" class="font-semibold text-red-600">R$ 0,00</span></div>
+                                                <div class="flex justify-between"><span>Valor de venda</span><span id="orc-b2b-venda-venda-direta" class="font-semibold">R$ 0,00</span></div>
+                                                <div class="flex justify-between items-center"><span>Custo loja</span><input type="text" inputmode="decimal" id="orc-b2b-custo-loja-venda-direta" placeholder="automático" class="w-28 border rounded p-1 text-right font-bold text-purple-700 bg-[var(--bg-secondary)]"></div>
+                                                <div class="flex justify-between"><span>Lucro loja</span><span id="orc-b2b-lucro-venda-direta" class="font-semibold text-green-600">R$ 0,00</span></div>
+                                                <div class="flex justify-between"><span>% loja</span><span id="orc-b2b-percentual-venda-direta" class="font-semibold text-green-600">0,00%</span></div>
+                                                <div class="flex justify-between"><span>Meu lucro</span><span id="orc-b2b-meu-lucro-venda-direta" class="font-semibold text-green-600">R$ 0,00</span></div>
+                                                <div class="flex justify-between"><span>% meu lucro</span><span id="orc-b2b-percentual-meu-lucro-venda-direta" class="font-semibold text-green-600">0,00%</span></div>
                                             </div>
                                         </div>
                                     </div>
-                                    <div id="orc-qtd-min-lojista-group" class="hidden">
-                                        <label class="block font-medium mb-1 text-xs">Quantidade mínima de peças</label>
-                                        <input type="number" id="orc-qtd-min-lojista" value="20" min="1" step="1" class="w-full border rounded p-2 bg-[var(--bg-secondary)] text-sm">
-                                        <p class="text-xs text-[var(--text-tertiary)] mt-1">Usada como quantidade nos resultados de venda para lojista. Não altera a quantidade do produto.</p>
-                                    </div>
-                                    <p id="orc-margem-canal-hint" class="text-xs text-[var(--text-tertiary)]"></p>
                                 </div>
                             </div>
 
@@ -607,25 +616,6 @@
                                     <div class="flex justify-between"><span>Lucro Unidade</span><span id="orc-result-lucro-unidade" class="font-semibold text-green-600">R$ 0,00</span></div>
                                     <div class="flex justify-between"><span>Markup %</span><span id="orc-result-markup" class="font-semibold">0.00%</span></div>
                                     <div class="flex justify-between"><span>Margem Lucro %</span><span id="orc-result-margem" class="font-semibold">0.00%</span></div>
-                                </div>
-                                <div id="orc-lojista-resultados" class="hidden mt-3 border-t-2 border-purple-300 dark:border-purple-700 pt-3">
-                                    <h4 class="text-sm font-bold text-purple-600 mb-2"><i class="fas fa-store mr-1"></i> Resultados Venda para Lojista</h4>
-                                    <div class="space-y-2 text-sm bg-purple-50 dark:bg-purple-900/20 rounded p-2">
-                                        <div class="flex justify-between items-center">
-                                            <span>Canal</span>
-                                            <span id="orc-lojista-canal">Venda Direta</span>
-                                        </div>
-                                        <div class="flex justify-between"><span>Quantidade</span><span id="orc-lojista-qtd" class="font-semibold">1</span></div>
-                                        <div class="flex justify-between"><span>Margem do Canal</span><span id="orc-lojista-margem" class="font-semibold">0.00%</span></div>
-                                        <div class="flex justify-between"><span>Custo Total (Lote)</span><span id="orc-lojista-custo-lote" class="font-semibold text-red-600">R$ 0,00</span></div>
-                                        <div class="flex justify-between"><span>Custo Unidade</span><span id="orc-lojista-custo-unidade" class="font-semibold">R$ 0,00</span></div>
-                                        <div class="flex justify-between font-bold text-lg text-purple-600 border-t pt-2 mt-2"><span>Preço Sugerido (Lote)</span><span id="orc-lojista-preco-sugerido">R$ 0,00</span></div>
-                                        <div class="flex justify-between items-center font-bold text-xl text-green-600"><span>Preço Final (Lote)</span><input type="text" inputmode="decimal" id="orc-lojista-preco-final" placeholder="automático" class="w-28 border rounded p-1 text-right font-bold text-green-700 bg-[var(--bg-secondary)]"></div>
-                                        <div class="flex justify-between font-bold"><span>Venda Unidade</span><span id="orc-lojista-venda-unidade" class="text-purple-600">R$ 0,00</span></div>
-                                        <div class="flex justify-between font-bold border-t pt-2 mt-2"><span>Lucro (Lote)</span><span id="orc-lojista-lucro" class="text-green-600">R$ 0,00</span></div>
-                                        <div class="flex justify-between"><span>Lucro Unidade</span><span id="orc-lojista-lucro-unidade" class="font-semibold text-green-600">R$ 0,00</span></div>
-                                        <div class="flex justify-between"><span>Margem Lucro %</span><span id="orc-lojista-margem-lucro" class="font-semibold">0.00%</span></div>
-                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -1725,12 +1715,8 @@
             <div class="flex items-center gap-3 mb-3 flex-shrink-0">
                 <div class="border-b flex">
                     <button class="historico-tab-btn active text-sm sm:text-base py-1.5 px-4 border-b-2" data-aba="todos">Todos</button>
-                    <button class="historico-tab-btn text-sm sm:text-base py-1.5 px-4 border-b-2" data-aba="lojista"><i class="fas fa-store mr-1"></i> Venda para Lojista</button>
+                    <button class="historico-tab-btn text-sm sm:text-base py-1.5 px-4 border-b-2" data-aba="b2b"><i class="fas fa-handshake mr-1"></i> B2B</button>
                 </div>
-                <select id="historico-lojista-escopo-select" class="border rounded p-2 bg-[var(--bg-tertiary)] text-sm hidden">
-                    <option value="lojista">Somente venda para lojista</option>
-                    <option value="todos">Incluir todos os orçamentos</option>
-                </select>
                 <label class="flex items-center gap-2 text-sm cursor-pointer">
                     <input type="checkbox" id="select-all-orcamentos" class="w-4 h-4 text-[var(--primary-600)] border-gray-300 rounded focus:ring-[var(--primary-500)]">
                     <span class="font-medium">Selecionar Todos</span>
@@ -1830,11 +1816,11 @@
             <div class="space-y-3 text-sm">
                 <div class="flex justify-between items-center gap-3">
                     <label class="font-medium">Margem Venda Direta (%)</label>
-                    <input type="number" id="orc-vl-margem-venda-direta" value="25" min="0" step="0.1" class="w-32 border rounded p-2 text-right bg-[var(--bg-tertiary)]">
+                    <input type="number" id="orc-vl-margem-venda-direta" value="30" min="0" step="0.1" class="w-32 border rounded p-2 text-right bg-[var(--bg-tertiary)]">
                 </div>
                 <div class="flex justify-between items-center gap-3">
                     <label class="font-medium">Margem Consignação (%)</label>
-                    <input type="number" id="orc-vl-margem-consignacao" value="30" min="0" step="0.1" class="w-32 border rounded p-2 text-right bg-[var(--bg-tertiary)]">
+                    <input type="number" id="orc-vl-margem-consignacao" value="20" min="0" step="0.1" class="w-32 border rounded p-2 text-right bg-[var(--bg-tertiary)]">
                 </div>
                 <div class="flex justify-between items-center gap-3">
                     <label class="font-medium">Qtd mínima de peças</label>

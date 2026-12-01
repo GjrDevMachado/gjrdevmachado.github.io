@@ -6865,7 +6865,7 @@ const ORC_CONFIG_KEYS = [
     'orc-vl-margem-venda-direta', 'orc-vl-margem-consignacao', 'orc-vl-qtd-minima'
 ];
 
-const VENDA_LOJISTA_PADRAO = { margemVendaDireta: 25, margemConsignacao: 30, qtdMinima: 20 };
+const VENDA_LOJISTA_PADRAO = { margemVendaDireta: 30, margemConsignacao: 20, qtdMinima: 20 };
 const VENDA_LOJISTA_CONFIGS = [
     { id: 'orc-vl-margem-venda-direta', chave: 'margemVendaDireta', padrao: VENDA_LOJISTA_PADRAO.margemVendaDireta },
     { id: 'orc-vl-margem-consignacao', chave: 'margemConsignacao', padrao: VENDA_LOJISTA_PADRAO.margemConsignacao },
@@ -6873,6 +6873,10 @@ const VENDA_LOJISTA_CONFIGS = [
 ];
 
 function getMargemPadraoCanal(canal) {
+    const inlineId = canal === 'consignacao' ? 'orc-b2b-margem-consignacao' : 'orc-b2b-margem-venda-direta';
+    const inlineEl = document.getElementById(inlineId);
+    const inline = inlineEl ? parseFloat(inlineEl.value) : NaN;
+    if (!isNaN(inline) && inline >= 0 && inline < 100) return inline;
     const id = canal === 'consignacao' ? 'orc-vl-margem-consignacao' : 'orc-vl-margem-venda-direta';
     const el = document.getElementById(id);
     const valor = el ? parseFloat(el.value) : NaN;
@@ -6900,20 +6904,26 @@ function getMargemCanalInput() {
     return isNaN(margem) ? getMargemPadraoCanal(getCanalVendaAtual()) : margem;
 }
 
-function getPrecoFinalLojista() {
-    const raw = String(document.getElementById('orc-lojista-preco-final')?.value || '').replace(',', '.').trim();
+function getCustoLoja(canal) {
+    const id = canal === 'consignacao' ? 'orc-b2b-custo-loja-consignacao' : 'orc-b2b-custo-loja-venda-direta';
+    const raw = String(document.getElementById(id)?.value || '').replace(',', '.').trim();
     const valor = parseFloat(raw);
     return isNaN(valor) || valor <= 0 ? 0 : valor;
 }
 
+function getPrecoFinalLojista() {
+    return getCustoLoja('venda_direta');
+}
+
 function getCanalVendaFormData() {
-    const canal = getCanalVendaAtual();
     return {
-        canal,
+        canal: 'venda_direta',
         vendaLojista: !!document.getElementById('orc-venda-lojista-check')?.checked,
-        qtdMin: parseFloat(document.getElementById('orc-qtd-min-lojista')?.value) || 0,
-        margemCanal: getMargemCanalInput(),
-        precoFinalLojista: getPrecoFinalLojista(),
+        qtdMin: 0,
+        margemCanal: getMargemPadraoCanal('venda_direta'),
+        precoFinalLojista: getCustoLoja('venda_direta'),
+        custoLojaConsignacao: getCustoLoja('consignacao'),
+        custoLojaVendaDireta: getCustoLoja('venda_direta'),
         margemVendaDireta: getMargemPadraoCanal('venda_direta'),
         margemConsignacao: getMargemPadraoCanal('consignacao')
     };
@@ -6927,7 +6937,9 @@ function normalizarCanalVenda(canalVenda) {
         vendaLojista: !!cv.vendaLojista,
         qtdMin: parseFloat(cv.qtdMin) || 0,
         margemCanal: parseFloat(cv.margemCanal) || getMargemPadraoCanal(canal),
-        precoFinalLojista: parseFloat(cv.precoFinalLojista) || 0,
+        precoFinalLojista: parseFloat(cv.precoFinalLojista) || parseFloat(cv.custoLojaVendaDireta) || 0,
+        custoLojaConsignacao: parseFloat(cv.custoLojaConsignacao) || 0,
+        custoLojaVendaDireta: parseFloat(cv.custoLojaVendaDireta) || parseFloat(cv.precoFinalLojista) || 0,
         margemVendaDireta: parseFloat(cv.margemVendaDireta) || getMargemPadraoCanal('venda_direta'),
         margemConsignacao: parseFloat(cv.margemConsignacao) || getMargemPadraoCanal('consignacao')
     };
@@ -6957,33 +6969,48 @@ function renderResultadoVendaLojista() {
     box.classList.toggle('hidden', !ativo || !base);
     if (!ativo || !base) return;
 
-    const canal = getCanalVendaAtual();
-    const margemCanal = getMargemCanalInput();
-    const qtdOrcamento = base.qtd > 0 ? base.qtd : 1;
-    const qtd = getQtdMinimaVendaLojista(qtdOrcamento);
-    const custoUnitario = base.custoTotal / qtdOrcamento;
-    const custoLote = custoUnitario * qtd;
-    const precoSugeridoLote = calcPrecoSugerido(custoLote, margemCanal, base.taxa, base.taxaFixa, base.isMp);
-    const inputPrecoFinal = document.getElementById('orc-lojista-preco-final');
-    const precoDigitado = getPrecoFinalLojista();
-    const precoLote = (orcPrecoFinalLojistaChanged && precoDigitado > 0) ? precoDigitado : precoSugeridoLote;
-    if (inputPrecoFinal && !orcPrecoFinalLojistaChanged) inputPrecoFinal.value = '';
-    const taxaLote = base.isMp ? (precoLote * base.taxa / 100 + base.taxaFixa) : 0;
-    const recebido = precoLote - taxaLote;
-    const lucro = recebido - custoLote;
-    const margemLucro = recebido > 0 ? (lucro / recebido) * 100 : 0;
+    const meuCusto = Math.max(0, base.custoExibido != null ? base.custoExibido : base.custoTotal);
+    const valorVenda = Math.max(0, base.precoExibido > 0 ? base.precoExibido : (base.precoSugerido || 0));
 
-    const set = (id, valor) => { const el = document.getElementById(id); if (el) el.textContent = valor; };
-    set('orc-lojista-canal', canal === 'consignacao' ? 'Consignação' : 'Venda Direta');
-    set('orc-lojista-qtd', String(qtd));
-    set('orc-lojista-margem', margemCanal.toFixed(2).replace('.', ',') + '%');
-    set('orc-lojista-custo-lote', formatCurrency(custoLote + taxaLote));
-    set('orc-lojista-custo-unidade', formatCurrency(custoLote / qtd));
-    set('orc-lojista-preco-sugerido', formatCurrency(precoSugeridoLote));
-    set('orc-lojista-venda-unidade', formatCurrency(precoLote / qtd));
-    set('orc-lojista-lucro', formatCurrency(lucro));
-    set('orc-lojista-lucro-unidade', formatCurrency(lucro / qtd));
-    set('orc-lojista-margem-lucro', margemLucro.toFixed(2).replace('.', ',') + '%');
+    const renderCenario = (canal, ids) => {
+        const margem = Math.min(99, Math.max(0, getMargemPadraoCanal(canal)));
+        const sugestao = meuCusto / (1 - margem / 100);
+        const digitado = getCustoLoja(canal);
+        const custoLoja = digitado > 0 ? digitado : sugestao;
+        const inputId = canal === 'consignacao' ? 'orc-b2b-custo-loja-consignacao' : 'orc-b2b-custo-loja-venda-direta';
+        const input = document.getElementById(inputId);
+        if (input) input.placeholder = formatCurrency(sugestao);
+
+        const lucroLoja = valorVenda - custoLoja;
+        const percentualLoja = valorVenda > 0 ? (lucroLoja / valorVenda) * 100 : 0;
+        const meuLucro = custoLoja - meuCusto;
+        const percentualMeuLucro = custoLoja > 0 ? (meuLucro / custoLoja) * 100 : 0;
+
+        const set = (id, valor) => { const el = document.getElementById(id); if (el) el.textContent = valor; };
+        set(ids.custo, formatCurrency(meuCusto));
+        set(ids.venda, formatCurrency(valorVenda));
+        set(ids.lucro, formatCurrency(lucroLoja));
+        set(ids.percentual, percentualLoja.toFixed(2).replace('.', ',') + '%');
+        set(ids.meuLucro, formatCurrency(meuLucro));
+        set(ids.percentualMeuLucro, percentualMeuLucro.toFixed(2).replace('.', ',') + '%');
+    };
+
+    renderCenario('consignacao', {
+        custo: 'orc-b2b-custo-consignacao',
+        venda: 'orc-b2b-venda-consignacao',
+        lucro: 'orc-b2b-lucro-consignacao',
+        percentual: 'orc-b2b-percentual-consignacao',
+        meuLucro: 'orc-b2b-meu-lucro-consignacao',
+        percentualMeuLucro: 'orc-b2b-percentual-meu-lucro-consignacao'
+    });
+    renderCenario('venda_direta', {
+        custo: 'orc-b2b-custo-venda-direta',
+        venda: 'orc-b2b-venda-venda-direta',
+        lucro: 'orc-b2b-lucro-venda-direta',
+        percentual: 'orc-b2b-percentual-venda-direta',
+        meuLucro: 'orc-b2b-meu-lucro-venda-direta',
+        percentualMeuLucro: 'orc-b2b-percentual-meu-lucro-venda-direta'
+    });
 }
 
 function updateHintMargemCanal() {
@@ -7006,16 +7033,9 @@ function aplicarMargemCanalPadrao(forcar = false) {
 
 function toggleVendaLojistaUI() {
     const check = document.getElementById('orc-venda-lojista-check');
-    const group = document.getElementById('orc-qtd-min-lojista-group');
+    const margens = document.getElementById('orc-b2b-margens');
     if (!check) return;
-    if (group) group.classList.toggle('hidden', !check.checked);
-    if (check.checked) {
-        const minEl = document.getElementById('orc-qtd-min-lojista');
-        if (minEl && (!parseFloat(minEl.value) || parseFloat(minEl.value) < 1)) {
-            minEl.value = getQtdMinimaPadrao();
-        }
-    }
-    updateHintMargemCanal();
+    if (margens) margens.classList.toggle('hidden', !check.checked);
     renderResultadoVendaLojista();
 }
 
@@ -7024,29 +7044,32 @@ function restaurarPadroesVendaLojista() {
         const el = document.getElementById(cfg.id);
         if (el) el.value = cfg.padrao;
     });
+    const consignacao = document.getElementById('orc-b2b-margem-consignacao');
+    if (consignacao) consignacao.value = VENDA_LOJISTA_PADRAO.margemConsignacao;
+    const direta = document.getElementById('orc-b2b-margem-venda-direta');
+    if (direta) direta.value = VENDA_LOJISTA_PADRAO.margemVendaDireta;
     orcMargemCanalManual = false;
-    aplicarMargemCanalPadrao(true);
+    renderResultadoVendaLojista();
     saveOrcamentoAdvancedConfig();
-    showToast('Margens de venda para lojista restauradas!');
+    showToast('Margens B2B restauradas!');
 }
 
 function aplicarCanalVendaNoFormulario(canalVenda) {
     const cv = normalizarCanalVenda(canalVenda);
     const check = document.getElementById('orc-venda-lojista-check');
     if (check) check.checked = cv.vendaLojista;
-    const canalSelect = document.getElementById('orc-canal-venda');
-    if (canalSelect) canalSelect.value = cv.canal;
-    const margemInput = document.getElementById('orc-margem-canal');
-    if (margemInput) margemInput.value = cv.margemCanal;
-    const qtdInput = document.getElementById('orc-qtd-min-lojista');
-    if (qtdInput) qtdInput.value = cv.qtdMin || getQtdMinimaPadrao();
-    const precoFinalInput = document.getElementById('orc-lojista-preco-final');
-    if (precoFinalInput) precoFinalInput.value = cv.precoFinalLojista > 0 ? cv.precoFinalLojista.toFixed(2) : '';
-    orcPrecoFinalLojistaChanged = cv.precoFinalLojista > 0;
+    const margemConsignacao = document.getElementById('orc-b2b-margem-consignacao');
+    if (margemConsignacao) margemConsignacao.value = cv.margemConsignacao;
+    const margemVendaDireta = document.getElementById('orc-b2b-margem-venda-direta');
+    if (margemVendaDireta) margemVendaDireta.value = cv.margemVendaDireta;
+    const custoLojaConsignacao = document.getElementById('orc-b2b-custo-loja-consignacao');
+    if (custoLojaConsignacao) custoLojaConsignacao.value = cv.custoLojaConsignacao > 0 ? cv.custoLojaConsignacao.toFixed(2) : '';
+    const custoLojaVendaDireta = document.getElementById('orc-b2b-custo-loja-venda-direta');
+    if (custoLojaVendaDireta) custoLojaVendaDireta.value = cv.custoLojaVendaDireta > 0 ? cv.custoLojaVendaDireta.toFixed(2) : '';
+    orcPrecoFinalLojistaChanged = cv.custoLojaVendaDireta > 0;
     orcMargemCanalManual = false;
     orcBaseCalculoLojista = null;
     toggleVendaLojistaUI();
-    updateHintMargemCanal();
 }
 
 function saveOrcamentoAdvancedConfig() {
@@ -8080,7 +8103,7 @@ function calculateBudget() {
     document.getElementById('orc-result-lucro-unidade').textContent = formatCurrency(lucroUnidade);
     document.getElementById('orc-result-markup').textContent = markupFator.toFixed(2) + '%';
     document.getElementById('orc-result-margem').textContent = margemLucro.toFixed(2) + '%';
-    setBaseCalculoLojista({ qtd, custoTotal, taxa, taxaFixa, isMp });
+    setBaseCalculoLojista({ qtd, custoTotal, custoExibido: custoComTaxa, precoExibido: precoExibido, precoSugerido, taxa, taxaFixa, isMp });
 }
 
 function renderOrcamentoSelectList(filter) {
@@ -9146,12 +9169,10 @@ function modoBadge(modo) {
 let historicoAbaAtual = 'todos';
 
 function switchHistoricoAba(aba) {
-    historicoAbaAtual = aba === 'lojista' ? 'lojista' : 'todos';
+    historicoAbaAtual = aba === 'b2b' ? 'b2b' : 'todos';
     document.querySelectorAll('.historico-tab-btn').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.aba === historicoAbaAtual);
     });
-    const escopoSelect = document.getElementById('historico-lojista-escopo-select');
-    if (escopoSelect) escopoSelect.classList.toggle('hidden', historicoAbaAtual !== 'lojista');
     renderHistoricoOrcamentos();
 }
 
@@ -9206,8 +9227,8 @@ function renderHistoricoOrcamentos() {
     if (!container) return;
 
     const filtered = getHistoricoOrcamentosFiltrados();
-    if (historicoAbaAtual === 'lojista') {
-        renderHistoricoLojista(container, summaryDiv, filtered);
+    if (historicoAbaAtual === 'b2b') {
+        renderHistoricoB2B(container, summaryDiv, filtered);
         return;
     }
 
@@ -9305,6 +9326,95 @@ function renderHistoricoOrcamentos() {
     container.innerHTML = html;
     if (summaryDiv) summaryDiv.innerHTML = '';
 
+    const selectAllGlobal = document.getElementById('select-all-orcamentos');
+    if (selectAllGlobal) selectAllGlobal.checked = allPageSelected;
+    updateSelectedOrcamentosCount();
+}
+
+function getB2BCenario(b, canal) {
+    const cv = normalizarCanalVenda(b.canalVenda);
+    const custoMarketplace = isMarketplaceMode(b.modoCalculo) ? ((b.precoFinal * (b.taxa || 0) / 100) + (b.taxaFixa || 0)) : 0;
+    const meuCusto = (b.custoTotal || 0) + custoMarketplace;
+    const valorVenda = b.precoFinal || 0;
+    const margem = Math.min(99, Math.max(0, canal === 'consignacao' ? cv.margemConsignacao : cv.margemVendaDireta));
+    const sugestao = margem < 100 ? meuCusto / (1 - margem / 100) : meuCusto;
+    const digitado = canal === 'consignacao' ? cv.custoLojaConsignacao : cv.custoLojaVendaDireta;
+    const custoLoja = digitado > 0 ? digitado : sugestao;
+    const lucroLoja = valorVenda - custoLoja;
+    const meuLucro = custoLoja - meuCusto;
+    return { cv, meuCusto, valorVenda, margem, custoLoja, lucroLoja, meuLucro };
+}
+
+function renderHistoricoB2B(container, summaryDiv, todosFiltrados) {
+    const filtered = todosFiltrados.filter(b => normalizarCanalVenda(b.canalVenda).vendaLojista);
+
+    container.innerHTML = '';
+    if (summaryDiv) summaryDiv.innerHTML = '';
+
+    const resumo = filtered.reduce((acc, b) => {
+        const c = getB2BCenario(b, 'consignacao');
+        const v = getB2BCenario(b, 'venda_direta');
+        acc.custo += c.meuCusto; acc.venda += c.valorVenda; acc.lucroLoja += c.lucroLoja + v.lucroLoja; acc.meuLucro += c.meuLucro + v.meuLucro;
+        return acc;
+    }, { custo: 0, venda: 0, lucroLoja: 0, meuLucro: 0 });
+
+    if (summaryDiv) {
+        const cards = [
+            { label: 'Orçamentos B2B', value: String(filtered.length), cor: 'text-purple-600' },
+            { label: 'Custo Total', value: formatCurrency(resumo.custo), cor: 'text-red-600' },
+            { label: 'Venda Total', value: formatCurrency(resumo.venda), cor: 'text-green-600' },
+            { label: 'Lucro Loja', value: formatCurrency(resumo.lucroLoja), cor: resumo.lucroLoja >= 0 ? 'text-green-600' : 'text-red-600' },
+            { label: 'Meu Lucro', value: formatCurrency(resumo.meuLucro), cor: resumo.meuLucro >= 0 ? 'text-green-600' : 'text-red-600' }
+        ];
+        summaryDiv.innerHTML = cards.map(c => `<div class="bg-[var(--bg-tertiary)] border border-[var(--border-color)] rounded-lg p-2 text-center"><p class="text-xs text-[var(--text-secondary)]">${c.label}</p><p class="text-lg font-bold ${c.cor}">${c.value}</p></div>`).join('');
+    }
+
+    if (filtered.length === 0) {
+        container.innerHTML = '<p class="text-center text-gray-500 py-8">Nenhum orçamento B2B encontrado. Marque a opção <strong>B2B</strong> no orçamento.</p>';
+        const selectAllGlobal = document.getElementById('select-all-orcamentos');
+        if (selectAllGlobal) selectAllGlobal.checked = false;
+        updateSelectedOrcamentosCount();
+        return;
+    }
+
+    const allPageSelected = filtered.every(b => selectedOrcamentos.has(b.id));
+    let html = `<table class="w-full text-left text-sm">
+        <thead class="sticky top-0 bg-[var(--bg-primary)] z-10"><tr class="border-b text-[var(--text-secondary)]">
+            <th class="p-2 text-center w-10"><input type="checkbox" id="select-all-page-orcamentos" ${allPageSelected ? 'checked' : ''} class="w-4 h-4 text-[var(--primary-600)] border-gray-300 rounded focus:ring-[var(--primary-500)]"></th>
+            <th class="p-2">Data</th><th class="p-2">Cliente</th><th class="p-2">Produto</th><th class="p-2">Cenário</th>
+            <th class="p-2 text-right">Meu Custo</th><th class="p-2 text-right">Venda</th><th class="p-2 text-right">Custo Loja</th>
+            <th class="p-2 text-right">Lucro Loja</th><th class="p-2 text-right">Meu Lucro</th><th class="p-2 text-right">% Meu Lucro</th><th class="p-2 text-center">Ações</th>
+        </tr></thead><tbody>`;
+
+    filtered.forEach(b => {
+        const checked = selectedOrcamentos.has(b.id) ? 'checked' : '';
+        ['consignacao', 'venda_direta'].forEach((canal, idx) => {
+            const c = getB2BCenario(b, canal);
+            const pctMeu = c.custoLoja > 0 ? (c.meuLucro / c.custoLoja) * 100 : 0;
+            const label = canal === 'consignacao' ? 'Consignação' : 'Venda Direta';
+            html += `<tr class="border-b hover:bg-[var(--bg-tertiary)] ${idx === 0 ? '' : 'border-t-0'}">
+                ${idx === 0 ? `<td class="p-2 text-center align-top" rowspan="2"><input type="checkbox" data-orc-id="${b.id}" class="select-orcamento-row w-4 h-4 text-[var(--primary-600)] border-gray-300 rounded focus:ring-[var(--primary-500)]" ${checked}></td>
+                <td class="p-2 whitespace-nowrap align-top" rowspan="2">${new Date(b.date + 'T00:00:00').toLocaleDateString('pt-BR')}</td>
+                <td class="p-2 whitespace-nowrap align-top" rowspan="2">${b.clienteName}</td>
+                <td class="p-2 font-medium whitespace-nowrap align-top" rowspan="2">${b.produto}</td>` : ''}
+                <td class="p-2 whitespace-nowrap">${label}</td>
+                <td class="p-2 text-right text-red-600">${formatCurrency(c.meuCusto)}</td>
+                <td class="p-2 text-right">${formatCurrency(c.valorVenda)}</td>
+                <td class="p-2 text-right text-purple-600">${formatCurrency(c.custoLoja)}</td>
+                <td class="p-2 text-right ${c.lucroLoja >= 0 ? 'text-green-600' : 'text-red-600'}">${formatCurrency(c.lucroLoja)}</td>
+                <td class="p-2 text-right ${c.meuLucro >= 0 ? 'text-green-600' : 'text-red-600'}">${formatCurrency(c.meuLucro)}</td>
+                <td class="p-2 text-right ${pctMeu >= 0 ? 'text-green-600' : 'text-red-600'}">${pctMeu.toFixed(2).replace('.', ',')}%</td>
+                ${idx === 0 ? `<td class="p-2 text-center whitespace-nowrap align-top" rowspan="2">
+                    <button data-id="${b.id}" class="edit-orcamento-btn text-blue-500 hover:text-blue-700 p-1" title="Editar"><i class="fas fa-edit"></i></button>
+                    <button data-id="${b.id}" class="view-orcamento-btn text-green-500 hover:text-green-700 p-1" title="Detalhes"><i class="fas fa-eye"></i></button>
+                    <button data-id="${b.id}" class="delete-orcamento-btn text-red-500 hover:text-red-700 p-1" title="Excluir"><i class="fas fa-trash"></i></button>
+                </td>` : ''}
+            </tr>`;
+        });
+    });
+
+    html += `</tbody></table>`;
+    container.innerHTML = html;
     const selectAllGlobal = document.getElementById('select-all-orcamentos');
     if (selectAllGlobal) selectAllGlobal.checked = allPageSelected;
     updateSelectedOrcamentosCount();
@@ -9777,25 +9887,11 @@ function addOrcamentoEventListeners() {
     o('orc-roi-meses', 'input', calculateBudget);
     o('orc-maquinas-ativas', 'input', calculateBudget);
 
-    o('orc-canal-venda', 'change', function() {
-        orcMargemCanalManual = false;
-        aplicarMargemCanalPadrao(true);
-    });
     o('orc-venda-lojista-check', 'change', toggleVendaLojistaUI);
-    o('orc-margem-canal', 'input', function() {
-        orcMargemCanalManual = true;
-        updateHintMargemCanal();
-    });
-    o('orc-margem-canal-reset', 'click', function() {
-        orcMargemCanalManual = false;
-        aplicarMargemCanalPadrao(true);
-    });
-    o('orc-qtd-min-lojista', 'input', function() {
-        const min = Math.ceil(parseFloat(this.value) || 0);
-        if (min < 1) { this.value = getQtdMinimaPadrao(); return; }
-        renderResultadoVendaLojista();
-    });
-    o('orc-lojista-preco-final', 'input', function() {
+    o('orc-b2b-margem-consignacao', 'input', renderResultadoVendaLojista);
+    o('orc-b2b-margem-venda-direta', 'input', renderResultadoVendaLojista);
+    o('orc-b2b-custo-loja-consignacao', 'input', renderResultadoVendaLojista);
+    o('orc-b2b-custo-loja-venda-direta', 'input', function() {
         orcPrecoFinalLojistaChanged = true;
         renderResultadoVendaLojista();
     });

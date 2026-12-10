@@ -3751,8 +3751,8 @@ function renderImportPreview(groups, errors) {
             const names = g.items.map(it => it.product.name).join(', ');
             return `<tr class="border-t">
                 <td class="p-1.5 whitespace-nowrap">${escapeImportHtml(formatImportDateTime(g.date))}</td>
-                <td class="p-1.5">${escapeImportHtml(g.method)}</td>
-                <td class="p-1.5">${escapeImportHtml(names.length > 40 ? names.slice(0, 40) + '…' : names)}</td>
+                <td class="p-1.5 whitespace-nowrap">${escapeImportHtml(g.method)}</td>
+                <td class="p-1.5">${escapeImportHtml(names)}</td>
                 <td class="p-1.5 text-right">${qty}</td>
                 <td class="p-1.5 text-right whitespace-nowrap">${formatCurrency(g.total)}</td>
                 <td class="p-1.5 text-right whitespace-nowrap">${formatCurrency(g.fee)}</td>
@@ -3833,6 +3833,8 @@ async function handleSalesFilePreview(e) {
         const COL = { data: 0, pagamento: 3, quantidade: 4, sku: 6, desconto: 8, preco: 9, taxa: 10 };
         const groupsMap = new Map();
         const errors = [];
+        let lastDate = null;
+        let lastMethod = null;
 
         for (let i = headerIdx + 1; i < rows.length; i++) {
             const row = rows[i] || [];
@@ -3840,10 +3842,14 @@ async function handleSalesFilePreview(e) {
             if (row.every(c => String(c == null ? '' : c).trim() === '')) continue;
             const rowErrors = [];
 
-            const date = parseMaquininhaDate(row[COL.data]);
+            const parsedDate = parseMaquininhaDate(row[COL.data]);
+            if (parsedDate) lastDate = parsedDate;
+            const date = parsedDate || lastDate;
             if (!date) rowErrors.push('Data inválida');
 
-            const method = parseMaquininhaPayment(row[COL.pagamento]);
+            const parsedMethod = parseMaquininhaPayment(row[COL.pagamento]);
+            if (parsedMethod) lastMethod = parsedMethod;
+            const method = parsedMethod || lastMethod;
             if (!method) rowErrors.push('Forma de pagamento desconhecida');
 
             let quantity = parseImportNumber(row[COL.quantidade]);

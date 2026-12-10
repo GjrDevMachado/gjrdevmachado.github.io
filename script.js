@@ -3796,6 +3796,19 @@ function resetSalesImportModal() {
 
 function openMaquininhaImportModal() {
     resetSalesImportModal();
+    const sel = document.getElementById('import-customer-select');
+    if (sel) {
+        sel.innerHTML = '';
+        customers.slice().sort((a, b) => (a.name || '').localeCompare(b.name || '')).forEach(c => {
+            const opt = document.createElement('option');
+            opt.value = c.id;
+            opt.textContent = c.name;
+            sel.appendChild(opt);
+        });
+        const balcao = customers.find(c => c.name && c.name.toLowerCase() === 'cliente balcão');
+        if (balcao) sel.value = String(balcao.id);
+        else if (customers.length > 0) sel.value = String(customers[0].id);
+    }
     openModal('modal-importar-vendas');
 }
 
@@ -3907,17 +3920,26 @@ function handleImportSales(e) {
         showToast('Selecione uma planilha com vendas válidas primeiro.', 'error');
         return;
     }
+    const sel = document.getElementById('import-customer-select');
+    if (!sel || !sel.value) {
+        showToast('Selecione um cliente antes de importar.', 'error');
+        return;
+    }
+    const customerId = parseInt(sel.value, 10);
+    const customer = customers.find(c => c.id === customerId);
     const n = pendingImportSales.groups.length;
     const total = pendingImportSales.groups.reduce((s, g) => s + g.total, 0);
     openConfirmationModal(
         'Importar vendas da maquininha?',
-        `Serão gravadas ${n} venda(s) no banco de dados (nuvem), somando ${formatCurrency(total)}. O saldo do caixa não será alterado.`,
+        `Serão gravadas ${n} venda(s) no banco de dados (nuvem), somando ${formatCurrency(total)}, para o cliente "${customer ? customer.name : 'selecionado'}". O saldo do caixa não será alterado.`,
         importSalesBatch
     );
 }
 
 async function importSalesBatch() {
     if (!pendingImportSales || pendingImportSales.groups.length === 0) return;
+    const sel = document.getElementById('import-customer-select');
+    const customerId = sel && sel.value ? parseInt(sel.value, 10) : 1;
     const batch = pendingImportSales;
     toggleLoading(true);
     const logDiv = document.getElementById('import-log');
@@ -3930,9 +3952,6 @@ async function importSalesBatch() {
             usedIds.add(id);
             return id;
         };
-
-        const balcao = customers.find(c => c.name.toLowerCase() === 'cliente balcão');
-        const balcaoId = balcao ? balcao.id : 1;
 
         const transacoesRows = [];
         const itensRows = [];
@@ -3957,7 +3976,7 @@ async function importSalesBatch() {
             transacoesRows.push({
                 id: transacaoId,
                 tipo: 'venda',
-                cliente_id: balcaoId,
+                cliente_id: customerId,
                 valor_total: valor,
                 custo_total: custoTotal,
                 desconto_geral: 0,

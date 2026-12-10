@@ -1570,6 +1570,9 @@
                     <label for="xlsx-file-input" class="block text-sm font-medium mb-1">Ficheiro (.xlsx, .xls ou .csv)</label>
                     <input type="file" id="xlsx-file-input" accept=".xlsx,.xls,.csv" class="w-full border rounded p-2 bg-[var(--bg-secondary)]">
                     <p id="selected-file-name" class="text-xs text-[var(--text-tertiary)] mt-1"></p>
+                    <label for="import-customer-select" class="block text-sm font-medium mt-3 mb-1">Cliente <span class="text-red-500">*</span></label>
+                    <select id="import-customer-select" class="w-full border rounded p-2 bg-[var(--bg-secondary)]" required></select>
+                    <p class="text-[var(--text-secondary)] text-xs mt-1">Todas as vendas importadas serão atribuídas a este cliente.</p>
                     <div class="grid grid-cols-3 gap-2 my-3 text-center">
                         <div class="p-2 rounded bg-[var(--bg-tertiary)]"><p class="text-xs text-[var(--text-secondary)]">Vendas</p><p id="preview-valid-count" class="font-bold text-[var(--primary-600)]">0</p></div>
                         <div class="p-2 rounded bg-[var(--bg-tertiary)]"><p class="text-xs text-[var(--text-secondary)]">Linhas c/ erro</p><p id="preview-error-count" class="font-bold text-red-500">0</p></div>

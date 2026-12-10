@@ -3746,7 +3746,7 @@ function renderImportPreview(groups, errors) {
                 <th class="p-1.5 text-right">Qtd</th><th class="p-1.5 text-right">Valor</th><th class="p-1.5 text-right">Taxa</th>
             </tr>
         </thead>
-        <tbody>${groups.slice(0, 15).map(g => {
+        <tbody>${groups.map(g => {
             const qty = g.items.reduce((s, it) => s + it.quantity, 0);
             const names = g.items.map(it => it.product.name).join(', ');
             return `<tr class="border-t">
@@ -3761,7 +3761,7 @@ function renderImportPreview(groups, errors) {
         </tbody>`;
 
     if (groups.length > 15) {
-        table.innerHTML += `<tfoot><tr><td colspan="6" class="p-1.5 text-center text-[var(--text-tertiary)]">... e mais ${groups.length - 15} venda(s) (mostrando as primeiras 15)</td></tr></tfoot>`;
+        table.innerHTML += `<tfoot><tr><td colspan="6" class="p-1.5 text-center text-[var(--text-tertiary)]">${groups.length} venda(s) listada(s) abaixo.</td></tr></tfoot>`;
     }
 
     if (logDiv) {

@@ -298,6 +298,7 @@
                             <button data-modal-id="modal-clientes" class="open-modal-btn bg-purple-600 text-white px-3 py-2 text-sm sm:px-4 rounded-lg shadow hover:bg-purple-700 transition flex items-center gap-2"><i class="fas fa-users"></i> Clientes</button>
                             <button data-modal-id="modal-contas-receber" class="open-modal-btn bg-orange-500 text-white px-3 py-2 text-sm sm:px-4 rounded-lg shadow hover:bg-orange-600 transition flex items-center gap-2"><i class="fas fa-file-invoice-dollar"></i> A Receber</button>
                             <button id="open-batch-sales-btn" class="bg-indigo-600 text-white px-3 py-2 text-sm sm:px-4 rounded-lg shadow hover:bg-indigo-700 transition flex items-center gap-2"><i class="fas fa-clock-rotate-left"></i> Venda em Lote</button>
+                            <button id="open-maquininha-import-btn" class="bg-indigo-600 text-white px-3 py-2 text-sm sm:px-4 rounded-lg shadow hover:bg-indigo-700 transition flex items-center gap-2"><i class="fas fa-file-import"></i> Importar Maquininha</button>
                         </div>
                         
                         <div class="mb-2 relative">
@@ -877,6 +878,7 @@
                     <input type="number" name="productCost" placeholder="Custo (R$)" step="0.01" class="w-full border rounded p-2 bg-[var(--bg-secondary)]" required>
                 </div>
                 <input type="text" name="productBarcode" placeholder="Código de Barras (Opcional)" class="w-full border rounded p-2 bg-[var(--bg-secondary)]">
+                <input type="number" name="productSku" placeholder="SKU (deixe vazio para gerar automaticamente)" step="1" min="1" class="w-full border rounded p-2 bg-[var(--bg-secondary)]">
                 <div>
                     <label for="add-product-category" class="block text-sm font-medium">Categoria</label>
                     <select id="add-product-category" name="productCategory" class="w-full border rounded p-2 mt-1 bg-[var(--bg-secondary)]"></select>
@@ -922,6 +924,7 @@
                     <input type="number" name="productCost" placeholder="Custo (R$)" step="0.01" class="w-full border rounded p-2 bg-[var(--bg-secondary)]" required>
                 </div>
                 <input type="text" name="productBarcode" placeholder="Código de Barras (Opcional)" class="w-full border rounded p-2 bg-[var(--bg-secondary)]">
+                <input type="number" name="productSku" placeholder="SKU" step="1" min="1" class="w-full border rounded p-2 bg-[var(--bg-secondary)]">
                 <div>
                     <label for="edit-product-category" class="block text-sm font-medium">Categoria</label>
                     <select id="edit-product-category" name="editProductCategory" class="w-full border rounded p-2 mt-1 bg-[var(--bg-secondary)]"></select>
@@ -1552,13 +1555,34 @@
     </div>
     
     <div id="modal-importar-vendas" class="fixed inset-0 hidden items-center justify-center modal-backdrop">
-        <div class="modal w-full max-w-lg rounded-lg shadow-xl p-6 bg-[var(--bg-primary)]">
-            <h3 class="text-xl font-bold mb-4">Importar Vendas de CSV</h3>
+        <div class="modal w-full max-w-3xl rounded-lg shadow-xl p-6 bg-[var(--bg-primary)]">
+            <div class="flex justify-between items-center border-b pb-3 mb-4">
+                <h3 class="text-xl font-bold"><i class="fas fa-file-import text-indigo-600 mr-2"></i> Importar Vendas da Maquininha</h3>
+                <button class="close-modal-btn text-2xl">&times;</button>
+            </div>
+            <div class="mb-3 text-xs text-[var(--text-secondary)] leading-relaxed">
+                Colunas usadas: <b>A</b> Data &middot; <b>D</b> Forma de Pagamento &middot; <b>E</b> Quantidade &middot;
+                <b>G</b> SKU &middot; <b>I</b> Desconto &middot; <b>J</b> Preço &middot; <b>K</b> Taxa.
+                Linhas com a mesma data/hora e forma de pagamento são agrupadas em uma única venda.
+            </div>
             <form id="import-sales-form">
-                <input type="file" id="csv-file-input" accept=".csv">
-                <button type="submit">Importar</button>
+                <label for="xlsx-file-input" class="block text-sm font-medium mb-1">Ficheiro (.xlsx, .xls ou .csv)</label>
+                <input type="file" id="xlsx-file-input" accept=".xlsx,.xls,.csv" class="w-full border rounded p-2 bg-[var(--bg-secondary)]">
+                <p id="selected-file-name" class="text-xs text-[var(--text-tertiary)] mt-1"></p>
+                <div class="grid grid-cols-3 gap-2 my-4 text-center">
+                    <div class="p-2 rounded bg-[var(--bg-tertiary)]"><p class="text-xs text-[var(--text-secondary)]">Vendas</p><p id="preview-valid-count" class="font-bold text-[var(--primary-600)]">0</p></div>
+                    <div class="p-2 rounded bg-[var(--bg-tertiary)]"><p class="text-xs text-[var(--text-secondary)]">Linhas c/ erro</p><p id="preview-error-count" class="font-bold text-red-500">0</p></div>
+                    <div class="p-2 rounded bg-[var(--bg-tertiary)]"><p class="text-xs text-[var(--text-secondary)]">Total</p><p id="preview-total-amount" class="font-bold">R$ 0,00</p></div>
+                </div>
+                <div id="import-preview" class="hidden max-h-64 overflow-y-auto border rounded">
+                    <table id="preview-table" class="w-full text-sm"></table>
+                </div>
+                <div id="import-log" class="mt-3 text-sm max-h-32 overflow-y-auto"></div>
+                <div class="flex justify-end gap-3 mt-4">
+                    <button type="button" class="close-modal-btn px-4 py-2 rounded bg-gray-300 text-gray-800">Cancelar</button>
+                    <button type="submit" id="import-sales-submit" disabled class="px-4 py-2 rounded bg-indigo-600 text-white disabled:opacity-50">Importar</button>
+                </div>
             </form>
-            <div id="import-log" class="mt-4 text-sm max-h-40 overflow-y-auto"></div>
         </div>
     </div>
     
@@ -1884,6 +1908,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="script.js"></script>
 </body>
 </html>

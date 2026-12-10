@@ -258,7 +258,7 @@ async function loadDataFromSupabase() {
         categories = (categoriasData && categoriasData.length > 0) ? categoriasData.map(c => ({ id: c.id, name: c.nome })) : [{ id: 1, name: 'Sem Categoria' }];
 
         const { data: produtosData } = await supabaseClient.from('produtos').select('*');
-        products = (produtosData || []).map(p => ({ id: p.id, name: p.nome, price: parseFloat(p.preco), cost: parseFloat(p.custo), categoryId: p.categoria_id, barcode: p.codigo_barras, modoCalculo: p.modo_calculo || 'grafica' }));
+        products = (produtosData || []).map(p => ({ id: p.id, name: p.nome, price: parseFloat(p.preco), cost: parseFloat(p.custo), categoryId: p.categoria_id, barcode: p.codigo_barras, sku: p.sku != null ? p.sku : null, modoCalculo: p.modo_calculo || 'grafica' }));
 
         // Carrega os dados de orçamento dos produtos (compartilhado entre aparelhos)
         try {
@@ -503,7 +503,7 @@ function initializeAppUI() {
 }
 
 // --- FUNÇÕES DE LÓGICA PRINCIPAL ---
-async function addProduct(name, price, cost, categoryId, barcode, modoCalculo) {
+async function addProduct(name, price, cost, categoryId, barcode, modoCalculo, sku) {
     if (products.some(p => p.name.toLowerCase() === name.toLowerCase())) {
         showToast('Produto com este nome já está registado!', 'error');
         return;
@@ -525,12 +525,16 @@ async function addProduct(name, price, cost, categoryId, barcode, modoCalculo) {
             modo_calculo: modoCalculo || 'grafica'
         };
 
+        const skuNum = (sku != null && String(sku).trim() !== '') ? parseInt(sku, 10) : null;
+        if (skuNum != null && isFinite(skuNum)) novoProduto.sku = skuNum;
+
         try {
             const { error } = await supabaseClient.from('produtos').insert([novoProduto]);
             if (error) throw error;
         } catch (e) {
-            if (e.code === '42703' || e.message?.includes('modo_calculo')) {
+            if (e.code === '42703' || e.message?.includes('modo_calculo') || e.message?.includes('sku')) {
                 delete novoProduto.modo_calculo;
+                delete novoProduto.sku;
                 const { error } = await supabaseClient.from('produtos').insert([novoProduto]);
                 if (error) throw error;
             } else {
@@ -611,6 +615,7 @@ function renderProducts(filter = '', categoryId = 'all') {
         card.innerHTML = `
             <div class="flex flex-col flex-1" data-action="add-to-cart" data-id="${product.id}">
                 <h3 class="font-bold truncate mb-1">${product.name}</h3>
+                ${product.sku != null ? `<p class="text-xs text-[var(--text-tertiary)]">SKU: ${product.sku}</p>` : ''}
                 <div class="mt-auto">
                     <p class="text-[var(--primary-600)] font-semibold">${formatCurrency(product.price)}</p>
                     <p class="text-xs text-red-500/80">Custo: ${formatCurrency(product.cost)}</p>
@@ -659,10 +664,11 @@ function renderSelectProductList(filter = '') {
         return;
     }
 
-    let html = '<table class="w-full text-left text-sm"><thead><tr class="border-b"><th class="p-2">Produto</th><th class="p-2 text-right">Preço</th><th class="p-2 text-right">Custo</th><th class="p-2 text-center">Selecionar</th></tr></thead><tbody>';
+    let html = '<table class="w-full text-left text-sm"><thead><tr class="border-b"><th class="p-2">Produto</th><th class="p-2">SKU</th><th class="p-2 text-right">Preço</th><th class="p-2 text-right">Custo</th><th class="p-2 text-center">Selecionar</th></tr></thead><tbody>';
     filtered.forEach(p => {
         html += `<tr class="border-b hover:bg-[var(--bg-tertiary)]">
             <td class="p-2 font-medium">${p.name}</td>
+            <td class="p-2">${p.sku != null ? p.sku : '—'}</td>
             <td class="p-2 text-right">${formatCurrency(p.price)}</td>
             <td class="p-2 text-right text-red-500">${formatCurrency(p.cost)}</td>
             <td class="p-2 text-center">
@@ -712,6 +718,7 @@ function renderProductEditList(filter = '') {
         <thead>
             <tr class="border-b">
                 <th class="p-2">Produto</th>
+                <th class="p-2">SKU</th>
                 <th class="p-2">Categoria</th>
                 <th class="p-2 text-right">Preço</th>
                 <th class="p-2 text-right">Custo</th>
@@ -725,6 +732,7 @@ function renderProductEditList(filter = '') {
         tableHTML += `
             <tr class="border-b hover:bg-[var(--bg-tertiary)]">
                 <td class="p-2 font-medium">${p.name}</td>
+                <td class="p-2">${p.sku != null ? p.sku : '—'}</td>
                 <td class="p-2">${categoryName}</td>
                 <td class="p-2 text-right">${formatCurrency(p.price)}</td>
                 <td class="p-2 text-right text-red-500">${formatCurrency(p.cost)}</td>
@@ -2927,6 +2935,7 @@ function openEditProductModal(productId) {
     form.elements.productPrice.value = product.price;
     form.elements.productCost.value = product.cost;
     form.elements.productBarcode.value = product.barcode || '';
+    if (form.elements.productSku) form.elements.productSku.value = product.sku != null ? product.sku : '';
     populateCategoryDropdowns();
     form.elements.editProductCategory.value = product.categoryId;
     form.elements.editProductModoCalculo.value = product.modoCalculo || 'grafica';
@@ -3655,55 +3664,110 @@ function downloadSalesTemplate() {
     showToast('Modelo descarregado! Preencha e volte a subir aqui.', 'success');
 }
 
-function renderImportPreview(valid, errors, newCustomers) {
+function roundImportMoney(value) {
+    return Math.round((Number(value) || 0) * 100) / 100;
+}
+
+function parseMaquininhaDate(value) {
+    if (value instanceof Date && !isNaN(value)) return value;
+    if (typeof value === 'number' && isFinite(value) && value > 0) {
+        const d = new Date(Date.UTC(1899, 11, 30) + Math.round(value * 86400000));
+        return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes());
+    }
+    const s = String(value == null ? '' : value).trim();
+    if (!s) return null;
+    const meses = { jan: 0, fev: 1, mar: 2, abr: 3, mai: 4, jun: 5, jul: 6, ago: 7, set: 8, out: 9, nov: 10, dez: 11 };
+    const m = s.match(/(\d{1,2})\s+de\s+([a-zç]{3,})\.?\s+(?:de\s+)?(\d{2,4})(?:[ ,T]+(\d{1,2}):(\d{1,2}))?/i);
+    if (m) {
+        const mon = m[2].toLowerCase().slice(0, 3);
+        if (meses[mon] != null) {
+            let year = parseInt(m[3], 10);
+            if (year < 100) year += 2000;
+            const d = new Date(year, meses[mon], parseInt(m[1], 10), parseInt(m[4] || '0', 10), parseInt(m[5] || '0', 10));
+            if (!isNaN(d)) return d;
+        }
+    }
+    return parseImportDate(s);
+}
+
+function parseMaquininhaPayment(value) {
+    const s = normalizeImportHeader(value);
+    if (!s) return null;
+    if (s.includes('credito')) return 'Cartão de Crédito';
+    if (s.includes('debito')) return 'Cartão de Débito';
+    if (s.includes('pix')) return 'Pix';
+    return normalizeImportPayment(value, 'Pago');
+}
+
+function findImportProductBySku(value) {
+    const s = String(value == null ? '' : value).trim();
+    if (!s) return null;
+    let match = products.find(p => p.sku != null && String(p.sku).trim() === s);
+    if (match) return match;
+    const num = parseFloat(s.replace(',', '.'));
+    if (isFinite(num)) {
+        match = products.find(p => p.sku != null && Number(p.sku) === num);
+        if (match) return match;
+    }
+    return findImportProduct(s);
+}
+
+function maquininhaGroupKey(date) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function formatImportDateTime(date) {
+    return date.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+function renderImportPreview(groups, errors) {
     const previewDiv = document.getElementById('import-preview');
     const table = document.getElementById('preview-table');
     const logDiv = document.getElementById('import-log');
     const submitBtn = document.getElementById('import-sales-submit');
     if (!previewDiv || !table) return;
 
-    const total = valid.reduce((sum, v) => sum + v.amount, 0);
+    const total = groups.reduce((sum, g) => sum + g.total, 0);
     const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
-    setTxt('preview-valid-count', valid.length);
+    setTxt('preview-valid-count', groups.length);
     setTxt('preview-error-count', errors.length);
     setTxt('preview-total-amount', formatCurrency(total));
-    previewDiv.classList.toggle('hidden', valid.length === 0);
+    previewDiv.classList.toggle('hidden', groups.length === 0);
 
     table.innerHTML = `
         <thead class="bg-[var(--bg-tertiary)] sticky top-0">
             <tr class="text-left uppercase text-[10px] text-[var(--text-secondary)]">
-                <th class="p-1.5">Data</th><th class="p-1.5">Cliente</th><th class="p-1.5">Produto</th>
-                <th class="p-1.5 text-right">Qtd</th><th class="p-1.5 text-right">Valor</th>
-                <th class="p-1.5">Pagamento</th><th class="p-1.5">Status</th>
+                <th class="p-1.5">Data</th><th class="p-1.5">Pagamento</th><th class="p-1.5">Itens</th>
+                <th class="p-1.5 text-right">Qtd</th><th class="p-1.5 text-right">Valor</th><th class="p-1.5 text-right">Taxa</th>
             </tr>
         </thead>
-        <tbody>${valid.slice(0, 15).map(v => `
-            <tr class="border-t">
-                <td class="p-1.5 whitespace-nowrap">${escapeImportHtml(localDateString(v.date))}</td>
-                <td class="p-1.5">${escapeImportHtml(v.customerName)}</td>
-                <td class="p-1.5">${v.product ? escapeImportHtml(v.product.name) : '—'}</td>
-                <td class="p-1.5 text-right">${v.quantity}</td>
-                <td class="p-1.5 text-right whitespace-nowrap">${formatCurrency(v.amount)}</td>
-                <td class="p-1.5">${escapeImportHtml(v.method)}</td>
-                <td class="p-1.5 ${v.status === 'Pago' ? 'text-green-600' : 'text-red-500'}">${escapeImportHtml(v.status)}</td>
-            </tr>`).join('')}
+        <tbody>${groups.slice(0, 15).map(g => {
+            const qty = g.items.reduce((s, it) => s + it.quantity, 0);
+            const names = g.items.map(it => it.product.name).join(', ');
+            return `<tr class="border-t">
+                <td class="p-1.5 whitespace-nowrap">${escapeImportHtml(formatImportDateTime(g.date))}</td>
+                <td class="p-1.5">${escapeImportHtml(g.method)}</td>
+                <td class="p-1.5">${escapeImportHtml(names.length > 40 ? names.slice(0, 40) + '…' : names)}</td>
+                <td class="p-1.5 text-right">${qty}</td>
+                <td class="p-1.5 text-right whitespace-nowrap">${formatCurrency(g.total)}</td>
+                <td class="p-1.5 text-right whitespace-nowrap">${formatCurrency(g.fee)}</td>
+            </tr>`;
+        }).join('')}
         </tbody>`;
 
-    if (valid.length > 15) {
-        table.innerHTML += `<tfoot><tr><td colspan="7" class="p-1.5 text-center text-[var(--text-tertiary)]">... e mais ${valid.length - 15} venda(s) (mostrando as primeiras 15)</td></tr></tfoot>`;
+    if (groups.length > 15) {
+        table.innerHTML += `<tfoot><tr><td colspan="6" class="p-1.5 text-center text-[var(--text-tertiary)]">... e mais ${groups.length - 15} venda(s) (mostrando as primeiras 15)</td></tr></tfoot>`;
     }
 
     if (logDiv) {
         const parts = [];
-        if (newCustomers.length > 0) {
-            parts.push(`<p class="text-blue-500"><i class="fas fa-user-plus"></i> ${newCustomers.length} cliente(s) será(ão) criado(s): ${newCustomers.map(escapeImportHtml).join(', ')}</p>`);
-        }
         errors.slice(0, 50).forEach(err => parts.push(`<p class="text-red-500">Linha ${err.line}: ${err.messages.map(escapeImportHtml).join('; ')}</p>`));
         if (errors.length > 50) parts.push(`<p class="text-red-400">... e mais ${errors.length - 50} linha(s) com erro.</p>`);
-        if (valid.length > 0) parts.push(`<p class="text-green-600 font-medium">${valid.length} venda(s) pronta(s) para gravar no banco. Clique em Importar.</p>`);
+        if (groups.length > 0) parts.push(`<p class="text-green-600 font-medium">${groups.length} venda(s) pronta(s) para gravar no banco. Clique em Importar.</p>`);
         logDiv.innerHTML = parts.join('');
     }
-    if (submitBtn) submitBtn.disabled = valid.length === 0;
+    if (submitBtn) submitBtn.disabled = groups.length === 0;
 }
 
 function resetSalesImportModal() {
@@ -3718,6 +3782,17 @@ function resetSalesImportModal() {
     if (logDiv) logDiv.innerHTML = '';
     const submitBtn = document.getElementById('import-sales-submit');
     if (submitBtn) submitBtn.disabled = true;
+    ['preview-valid-count', 'preview-error-count'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = '0';
+    });
+    const totalEl = document.getElementById('preview-total-amount');
+    if (totalEl) totalEl.textContent = formatCurrency(0);
+}
+
+function openMaquininhaImportModal() {
+    resetSalesImportModal();
+    openModal('modal-importar-vendas');
 }
 
 async function handleSalesFilePreview(e) {
@@ -3745,73 +3820,69 @@ async function handleSalesFilePreview(e) {
         const ws = wb.Sheets[wb.SheetNames[0]];
         if (!ws) throw new Error('A folha está vazia.');
         const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
-        const headerIdx = rows.findIndex(r => r.some(c => String(c == null ? '' : c).trim() !== ''));
-        if (headerIdx === -1) throw new Error('Nenhum cabeçalho encontrado na planilha.');
-        const cols = mapImportColumns(rows[headerIdx]);
-        if (cols.data == null) throw new Error('Coluna "Data" não encontrada no cabeçalho.');
-        if (cols.cliente == null) throw new Error('Coluna "Cliente" não encontrada no cabeçalho.');
-        if (cols.preco == null && cols.produto == null) throw new Error('Informe as colunas "Produto" e/ou "Preço Unitário".');
+        if (!rows || rows.length === 0) throw new Error('A folha está vazia.');
 
-        const valid = [];
+        let headerIdx = rows.findIndex(r => normalizeImportHeader(r[0]) === 'data');
+        if (headerIdx === -1) headerIdx = rows.findIndex(r => r.some(c => normalizeImportHeader(c) === 'sku'));
+        if (headerIdx === -1) headerIdx = 0;
+
+        const COL = { data: 0, pagamento: 3, quantidade: 4, sku: 6, desconto: 8, preco: 9, taxa: 10 };
+        const groupsMap = new Map();
         const errors = [];
-        const newCustomers = [];
 
-        rows.slice(headerIdx + 1).forEach((row, i) => {
-            const lineNum = headerIdx + i + 2;
-            if (row.every(c => String(c == null ? '' : c).trim() === '')) return;
+        for (let i = headerIdx + 1; i < rows.length; i++) {
+            const row = rows[i] || [];
+            const lineNum = i + 1;
+            if (row.every(c => String(c == null ? '' : c).trim() === '')) continue;
             const rowErrors = [];
 
-            const date = parseImportDate(row[cols.data]);
-            if (!date) rowErrors.push('Data inválida (use dd/mm/aaaa)');
+            const date = parseMaquininhaDate(row[COL.data]);
+            if (!date) rowErrors.push('Data inválida');
 
-            let customerName = cols.cliente != null ? String(row[cols.cliente] == null ? '' : row[cols.cliente]).trim() : '';
-            if (!customerName) customerName = 'Cliente Balcão';
+            const method = parseMaquininhaPayment(row[COL.pagamento]);
+            if (!method) rowErrors.push('Forma de pagamento desconhecida');
 
-            const productRaw = cols.produto != null ? String(row[cols.produto] == null ? '' : row[cols.produto]).trim() : '';
-            const product = findImportProduct(productRaw);
-            if (productRaw && !product) rowErrors.push(`Produto "${productRaw}" não encontrado`);
-
-            let quantity = cols.quantidade != null ? parseImportNumber(row[cols.quantidade]) : 1;
+            let quantity = parseImportNumber(row[COL.quantidade]);
             if (quantity == null) quantity = 1;
             if (quantity <= 0) rowErrors.push('Quantidade deve ser maior que 0');
 
-            let unitPrice = cols.preco != null ? parseImportNumber(row[cols.preco]) : null;
-            if (unitPrice == null && product) unitPrice = product.price;
-            if (unitPrice == null) unitPrice = 0;
-            if (unitPrice < 0) rowErrors.push('Preço inválido');
-            if (!product && !(unitPrice > 0)) rowErrors.push('Informe o Preço Unitário (linha sem produto)');
+            const skuRaw = row[COL.sku] == null ? '' : String(row[COL.sku]).trim();
+            const product = findImportProductBySku(skuRaw);
+            if (!product) rowErrors.push(skuRaw ? `SKU "${skuRaw}" não encontrado` : 'SKU vazio');
 
-            const discountRaw = cols.desconto != null ? parseImportNumber(row[cols.desconto]) : 0;
+            const discountRaw = parseImportNumber(row[COL.desconto]);
             const discount = discountRaw == null ? 0 : discountRaw;
             if (discount < 0) rowErrors.push('Desconto inválido');
 
-            const status = normalizeImportStatus(cols.status != null ? row[cols.status] : '');
-            if (!status) rowErrors.push('Status inválido (use Pago ou Não Pago)');
+            const lineTotal = parseImportNumber(row[COL.preco]);
+            if (lineTotal == null || lineTotal < 0) rowErrors.push('Preço inválido');
 
-            const method = normalizeImportPayment(cols.pagamento != null ? row[cols.pagamento] : '', status || 'Pago');
-            if (!method) rowErrors.push('Forma de pagamento desconhecida (Dinheiro, Pix, Cartão de Crédito/Débito, A Prazo, Boleto, Transferência)');
+            const taxaRaw = parseImportNumber(row[COL.taxa]);
+            const fee = taxaRaw == null ? 0 : taxaRaw;
+            if (fee < 0) rowErrors.push('Taxa inválida');
 
-            let installments = cols.parcelas != null ? parseInt(parseImportNumber(row[cols.parcelas]) || 1, 10) : 1;
-            if (!isFinite(installments) || installments < 1) installments = 1;
+            if (rowErrors.length > 0) { errors.push({ line: lineNum, messages: rowErrors }); continue; }
 
-            const observation = cols.observacao != null ? String(row[cols.observacao] == null ? '' : row[cols.observacao]).trim() : '';
+            const gross = roundImportMoney(lineTotal + discount);
+            const unitPrice = gross / quantity;
 
-            if (rowErrors.length > 0) { errors.push({ line: lineNum, messages: rowErrors }); return; }
-
-            const amount = Math.max(0, Math.round((unitPrice * quantity - discount) * 100) / 100);
-            const cost = product ? Math.round((product.cost || 0) * quantity * 100) / 100 : 0;
-
-            if (customerName !== 'Cliente Balcão' &&
-                !customers.some(c => c.name.toLowerCase() === customerName.toLowerCase()) &&
-                !newCustomers.some(n => n.toLowerCase() === customerName.toLowerCase())) {
-                newCustomers.push(customerName);
+            const key = `${maquininhaGroupKey(date)}|${method}`;
+            let group = groupsMap.get(key);
+            if (!group) {
+                group = { date, method, items: [], total: 0, fee: 0, discount: 0, cost: 0 };
+                groupsMap.set(key, group);
             }
+            group.items.push({ product, quantity, unitPrice, lineDiscount: discount, lineTotal: roundImportMoney(lineTotal) });
+            group.total = roundImportMoney(group.total + lineTotal);
+            group.fee = roundImportMoney(group.fee + fee);
+            group.discount = roundImportMoney(group.discount + discount);
+            group.cost = roundImportMoney(group.cost + (product.cost || 0) * quantity);
+        }
 
-            valid.push({ date, customerName, product, quantity, unitPrice, discount, amount, cost, method, installments, status, observation });
-        });
-
-        pendingImportSales = { fileName: file.name, valid, errors, newCustomers };
-        renderImportPreview(valid, errors, newCustomers);
+        const groups = [...groupsMap.values()];
+        pendingImportSales = { fileName: file.name, groups, errors };
+        renderImportPreview(groups, errors);
+        if (groups.length === 0 && errors.length > 0) showToast('Nenhuma venda válida. Verifique os erros.', 'error');
     } catch (error) {
         console.error('Erro ao ler planilha:', error);
         pendingImportSales = null;
@@ -3821,49 +3892,26 @@ async function handleSalesFilePreview(e) {
 }
 
 function handleImportSales(e) {
-    e.preventDefault();
-    if (!pendingImportSales || pendingImportSales.valid.length === 0) {
+    if (e) e.preventDefault();
+    if (!pendingImportSales || pendingImportSales.groups.length === 0) {
         showToast('Selecione uma planilha com vendas válidas primeiro.', 'error');
         return;
     }
-    const n = pendingImportSales.valid.length;
-    const c = pendingImportSales.newCustomers.length;
-    const totalPago = pendingImportSales.valid.filter(v => v.status === 'Pago').reduce((s, v) => s + v.amount, 0);
+    const n = pendingImportSales.groups.length;
+    const total = pendingImportSales.groups.reduce((s, g) => s + g.total, 0);
     openConfirmationModal(
-        'Importar vendas em lote?',
-        `Serão gravadas ${n} venda(s) no banco de dados (nuvem)${c ? ` e criado(s) ${c} cliente(s)` : ''}.` +
-        (totalPago > 0 ? ` Vendas pagas somam ${formatCurrency(totalPago)} no caixa.` : ''),
+        'Importar vendas da maquininha?',
+        `Serão gravadas ${n} venda(s) no banco de dados (nuvem), somando ${formatCurrency(total)}. O saldo do caixa não será alterado.`,
         importSalesBatch
     );
 }
 
 async function importSalesBatch() {
-    if (!pendingImportSales || pendingImportSales.valid.length === 0) return;
+    if (!pendingImportSales || pendingImportSales.groups.length === 0) return;
     const batch = pendingImportSales;
     toggleLoading(true);
     const logDiv = document.getElementById('import-log');
     try {
-        const namesToCreate = [];
-        batch.valid.forEach(v => {
-            const name = v.customerName;
-            if (name && name !== 'Cliente Balcão' &&
-                !customers.some(c => c.name.toLowerCase() === name.toLowerCase()) &&
-                !namesToCreate.some(n => n.toLowerCase() === name.toLowerCase())) {
-                namesToCreate.push(name);
-            }
-        });
-        if (namesToCreate.length > 0) {
-            const { data: criados, error } = await supabaseClient.from('clientes')
-                .insert(namesToCreate.map(nome => ({ nome, contato: '' }))).select();
-            if (error) throw new Error(`Erro ao criar clientes: ${error.message}`);
-            (criados || []).forEach(c => customers.push({ id: c.id, name: c.nome, contact: c.contato || '' }));
-        }
-
-        const findCustomerId = (name) => {
-            const found = customers.find(c => c.name.toLowerCase() === String(name).toLowerCase());
-            return found ? found.id : 1;
-        };
-
         const usedIds = new Set(transactions.map(t => t.id));
         let baseId = Date.now();
         const nextId = () => {
@@ -3873,42 +3921,53 @@ async function importSalesBatch() {
             return id;
         };
 
+        const balcao = customers.find(c => c.name.toLowerCase() === 'cliente balcão');
+        const balcaoId = balcao ? balcao.id : 1;
+
         const transacoesRows = [];
         const itensRows = [];
-        let totalPago = 0;
 
-        batch.valid.forEach(v => {
+        batch.groups.forEach(group => {
             const transacaoId = nextId();
-            const methodsStr = JSON.stringify([{ method: v.method, amount: v.amount, installments: v.installments }]);
-            let descricao;
-            if (v.product) {
-                descricao = JSON.stringify([{
-                    id: v.product.id, name: v.product.name, price: v.unitPrice,
-                    quantity: v.quantity, cost: v.product.cost || 0,
-                    discount: { type: 'fixed', value: 0 }
-                }]);
-                itensRows.push({
-                    transacao_id: transacaoId, produto_id: v.product.id,
-                    quantidade: v.quantity, preco_unitario: v.unitPrice, desconto_item: 0
-                });
-            } else {
-                descricao = v.observation || 'Venda importada (planilha)';
-            }
+            const valor = roundImportMoney(group.total);
+            const fee = roundImportMoney(group.fee);
+            const received = roundImportMoney(Math.max(0, valor - fee));
+            const feePct = valor > 0 ? (fee / valor) * 100 : 0;
+
+            const methodsStr = JSON.stringify([{ method: group.method, amount: valor, installments: 1, received, fee, feePct }]);
+            const descricaoItems = group.items.map(it => ({
+                id: it.product.id, name: it.product.name, price: roundImportMoney(it.unitPrice),
+                quantity: it.quantity, cost: it.product.cost || 0,
+                discount: { type: 'fixed', value: roundImportMoney(it.lineDiscount) }
+            }));
+            const custoTotal = roundImportMoney(group.cost + fee);
+            const modes = [...new Set(group.items.map(it => it.product.modoCalculo || 'grafica'))];
+            const modoCalculo = modes.length === 1 ? modes[0] : 'misto';
+
             transacoesRows.push({
                 id: transacaoId,
                 tipo: 'venda',
-                cliente_id: findCustomerId(v.customerName),
-                valor_total: v.amount,
-                custo_total: v.cost,
-                desconto_geral: v.discount,
-                descricao,
+                cliente_id: balcaoId,
+                valor_total: valor,
+                custo_total: custoTotal,
+                desconto_geral: 0,
+                descricao: JSON.stringify(descricaoItems),
                 metodo_pagamento: methodsStr,
-                parcelas: v.installments,
-                status: v.status,
-                data_venda: localISOStringWithOffset(v.date),
-                modo_calculo: v.product ? (v.product.modoCalculo || 'grafica') : null
+                parcelas: 1,
+                status: 'Pago',
+                data_venda: localISOStringWithOffset(group.date),
+                modo_calculo: modoCalculo
             });
-            if (v.status === 'Pago') totalPago += v.amount;
+
+            group.items.forEach(it => {
+                itensRows.push({
+                    transacao_id: transacaoId,
+                    produto_id: it.product.id,
+                    quantidade: it.quantity,
+                    preco_unitario: roundImportMoney(it.unitPrice),
+                    desconto_item: roundImportMoney(it.lineDiscount)
+                });
+            });
         });
 
         const CHUNK = 50;
@@ -3923,12 +3982,6 @@ async function importSalesBatch() {
             const chunk = itensRows.slice(i, i + CHUNK);
             const { error } = await supabaseClient.from('itens_transacao').insert(chunk);
             if (error) throw new Error(`Falha ao gravar itens da venda (lote ${Math.floor(i / CHUNK) + 1}): ${error.message}`);
-        }
-
-        if (totalPago > 0) {
-            cashBalance = Math.round((cashBalance + totalPago) * 100) / 100;
-            localStorage.setItem('cashBalance', JSON.stringify(cashBalance));
-            await syncCashBalanceToSupabase();
         }
 
         await loadDataFromSupabase();
@@ -6235,7 +6288,7 @@ function addEventListeners() {
     
     safeAddListener('add-product-form', 'submit', function(e) {
         e.preventDefault();
-        addProduct(this.elements.productName.value, this.elements.productPrice.value, this.elements.productCost.value, this.elements.productCategory.value, this.elements.productBarcode.value, this.elements.productModoCalculo.value);
+        addProduct(this.elements.productName.value, this.elements.productPrice.value, this.elements.productCost.value, this.elements.productCategory.value, this.elements.productBarcode.value, this.elements.productModoCalculo.value, this.elements.productSku.value);
         this.reset();
         closeModal('modal-produto');
     });
@@ -6248,9 +6301,21 @@ function addEventListeners() {
         const newCost = parseFloat(this.elements.productCost.value);
         const newCategoryId = parseInt(this.elements.editProductCategory.value);
         const newBarcode = this.elements.productBarcode.value.trim() || null;
+        const newSkuRaw = this.elements.productSku ? this.elements.productSku.value.trim() : '';
+        const newSku = newSkuRaw === '' ? null : parseInt(newSkuRaw, 10);
 
         if (newBarcode && products.some(prod => prod.barcode === newBarcode && prod.id !== productId)) {
             showToast('Este código de barras já está associado a outro produto!', 'error');
+            return;
+        }
+
+        if (newSku != null && (!isFinite(newSku) || newSku < 1)) {
+            showToast('Informe um SKU válido (número inteiro maior que 0).', 'error');
+            return;
+        }
+
+        if (newSku != null && products.some(prod => Number(prod.sku) === newSku && prod.id !== productId)) {
+            showToast('Este SKU já está associado a outro produto!', 'error');
             return;
         }
 
@@ -6264,6 +6329,7 @@ function addEventListeners() {
                 categoria_id: newCategoryId,
                 codigo_barras: newBarcode
             };
+            updateData.sku = newSku;
             try {
                 updateData.modo_calculo = newModoCalculo;
                 const { error } = await supabaseClient.from('produtos')
@@ -6271,8 +6337,9 @@ function addEventListeners() {
                     .eq('id', productId);
                 if (error) throw error;
             } catch (e) {
-                if (e.code === '42703' || e.message?.includes('modo_calculo')) {
+                if (e.code === '42703' || e.message?.includes('modo_calculo') || e.message?.includes('sku')) {
                     delete updateData.modo_calculo;
+                    delete updateData.sku;
                     const { error } = await supabaseClient.from('produtos')
                         .update(updateData)
                         .eq('id', productId);
@@ -6432,6 +6499,7 @@ safeAddListener('produto-form', 'submit', function(e) {
     safeAddListener('discount-form', 'submit', handleDiscountForm);
     safeAddListener('import-sales-form', 'submit', handleImportSales);
     safeAddListener('xlsx-file-input', 'change', handleSalesFilePreview);
+    safeAddListener('open-maquininha-import-btn', 'click', openMaquininhaImportModal);
     safeAddListener('download-template-btn', 'click', downloadSalesTemplate);
 
     safeAddListener('search-barcode', 'change', function(e) {
@@ -8693,7 +8761,7 @@ function resetBudgetForm() {
     orcPrecoFinalChanged = false;
     editingBudgetId = null;
     lastAutoSaveState = '';
-    document.getElementById('salvar-orcamento-btn').textContent = 'Salvar Orçamento';
+    document.getElementById('salvar-orcamento-btn').textContent = 'Salvar Or��amento';
     loadOrcamentoAdvancedConfig();
     toggleOrcamentoMode();
     calculateBudget();
@@ -8703,7 +8771,8 @@ function resetBudgetForm() {
         canal: 'venda_direta', vendaLojista: false, qtdMin: getQtdMinimaPadrao(),
         margemCanal: getMargemPadraoCanal('venda_direta')
     });
-    showToast('Novo orçamento iniciado!');
+    showToast('Novo or��amento iniciado!');
+    startAutoSave();
 }
 
 // ===================================================================================
@@ -8741,14 +8810,16 @@ let isAutoSaving = false;
 
 async function autoSaveDraft() {
     if (isSavingBudget || isAutoSaving) return;
-    const produto = document.getElementById('orc-produto')?.value.trim();
-    if (!produto) return;
+    const produto = document.getElementById('orc-produto')?.value.trim() || '';
+    const clienteVal = document.getElementById('orc-cliente')?.value || '';
+    const hasContent = produto || clienteVal || currentBudgetMaterials.length > 0 || currentBudgetMachines.length > 0 || currentBudgetFilaments.length > 0;
+    if (!hasContent) return;
 
     const isKit = document.getElementById('orc-kit-check')?.checked || false;
     const precoFinalInput = document.getElementById('orc-result-preco-final');
     const precoFinalVal = precoFinalInput ? parseFloat(precoFinalInput.value.replace(',', '.')) || 0 : 0;
     const precoKit = isKit ? precoFinalVal : 0;
-    const finalProduto = isKit ? 'KIT - ' + produto : produto;
+    const finalProduto = produto ? (isKit ? 'KIT - ' + produto : produto) : '';
     const state = getFormState();
     if (state === lastAutoSaveState) return;
 
@@ -8804,9 +8875,9 @@ async function autoSaveDraft() {
 
     isAutoSaving = true;
     try {
-        await supabaseClient.from('rascunhos').upsert([{
+        const payload = {
             id: budget.id, data: budget.date, cliente_nome: budget.clienteName,
-            cliente_id: budget.clienteId,
+            cliente_id: budget.clienteId || null,
             produto: budget.produto, quantidade: budget.quantidade,
             tempo_gasto: budget.tempoGasto, valor_hora: budget.valorHora,
             margem: budget.margem, taxa_plataforma: budget.taxa, taxa_fixa: budget.taxaFixa || 0,
@@ -8834,11 +8905,12 @@ async function autoSaveDraft() {
             preco_kit: budget.precoKit || 0,
             produto_id: budget.produtoId || null,
             created_at: budget.createdAt
-        }]);
+        };
+        const { error } = await supabaseClient.from('rascunhos').upsert([payload]);
+        if (error) throw error;
     } catch (e) {
-        console.error('Erro ao salvar rascunho no Supabase (tabela pode nao existir):', e);
+        console.error('Erro ao salvar rascunho no Supabase:', e);
     }
-    // Always update in-memory array regardless of DB result
     lastAutoSaveState = state;
     const idx = rascunhos.findIndex(r => r.id === budget.id);
     if (idx !== -1) {
@@ -8846,7 +8918,7 @@ async function autoSaveDraft() {
     } else {
         rascunhos.push(budget);
     }
-    saveOrcamentoData();
+    try { localStorage.setItem('orcamentoRascunhos', JSON.stringify(rascunhos)); } catch (err) { console.error(err); }
     isAutoSaving = false;
 
     if (indicator) indicator.classList.add('hidden');
@@ -8924,21 +8996,17 @@ function loadRascunho(id) {
 
 function deleteRascunho(id) {
     openConfirmationModal('Excluir Rascunho', 'Tem certeza que deseja excluir este rascunho?', async () => {
-        let sbError;
         try {
             const { error } = await supabaseClient.from('rascunhos').delete().eq('id', id);
-            sbError = error;
+            if (error) console.error('Erro ao excluir rascunho no Supabase:', error);
         } catch (e) {
-            sbError = e;
-        }
-        if (sbError) {
-            showToast('Erro ao excluir rascunho: ' + (sbError.message || sbError), 'error');
-            return;
+            console.error('Erro ao excluir rascunho no Supabase:', e);
         }
         rascunhos = rascunhos.filter(r => r.id !== id);
+        try { localStorage.setItem('orcamentoRascunhos', JSON.stringify(rascunhos)); } catch (e) { console.error(e); }
         if (editingBudgetId === id) {
             editingBudgetId = null;
-            document.getElementById('salvar-orcamento-btn').textContent = 'Salvar Orçamento';
+            document.getElementById('salvar-orcamento-btn').textContent = 'Salvar Or??amento';
         }
         renderRascunhos();
     });
@@ -9728,6 +9796,7 @@ function showProductBudgetDetails(p) {
         <div class="border-b pb-3 mb-3">
             <h4 class="text-lg font-bold">${p.name}</h4>
             <p class="text-sm text-[var(--text-secondary)]">Preço: ${formatCurrency(p.price)} | Custo: ${formatCurrency(p.cost)}</p>
+            ${p.sku != null ? `<p class="text-xs text-[var(--text-secondary)]">SKU: ${p.sku}</p>` : ''}
             ${p.barcode ? `<p class="text-xs text-[var(--text-secondary)]">Cód. Barras: ${p.barcode}</p>` : ''}
         </div>`;
     if (!d) {

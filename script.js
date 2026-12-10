@@ -593,7 +593,11 @@ function renderProducts(filter = '', categoryId = 'all') {
     if(!productGrid) return;
     productGrid.innerHTML = '';
 
-    let filteredProducts = products.filter(p => p.name.toLowerCase().includes(filter.toLowerCase()));
+    const term = filter.toLowerCase().trim();
+    let filteredProducts = products.filter(p =>
+        p.name.toLowerCase().includes(term) ||
+        (p.sku != null && String(p.sku).toLowerCase().includes(term))
+    );
     if (categoryId !== 'all') {
         filteredProducts = filteredProducts.filter(p => p.categoryId == categoryId);
     }

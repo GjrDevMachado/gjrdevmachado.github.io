@@ -754,17 +754,43 @@ function renderProductEditList(filter = '') {
 function renderCart() {
     const cartItems = document.getElementById('cart-items');
     if (!cartItems) return;
-    if (cart.items.length === 0) { cartItems.innerHTML = '<p class="text-center text-[var(--text-secondary)] mt-8">O caixa está vazio.</p>'; }
+    if (cart.items.length === 0) { cartItems.innerHTML = '<p class="text-center text-[var(--text-secondary)] mt-8">O caixa est? vazio.</p>'; }
     else {
         cartItems.innerHTML = '';
         cart.items.forEach((item, index) => {
-            const itemTotal = item.price * item.quantity;
+            const salePrice = getItemSalePrice(item);
+            const itemTotal = salePrice * item.quantity;
             let discountText = '';
             if (item.discount.value > 0) {
                 const discountValue = item.discount.type === 'percentage' ? (itemTotal * item.discount.value / 100) : item.discount.value;
                 discountText = `<span class="text-xs text-red-500">(-${formatCurrency(discountValue)})</span>`;
             }
-            cartItems.innerHTML += `<div class="flex justify-between items-center bg-[var(--bg-tertiary)] p-3 rounded-lg"><div><p class="font-semibold">${item.name} ${discountText}</p><p class="text-sm text-[var(--text-secondary)]">${item.quantity} x ${formatCurrency(item.price)}</p></div><div class="flex items-center gap-3"><button data-index="${index}" class="apply-item-discount-btn text-blue-500 hover:text-blue-700"><i class="fas fa-tag"></i></button><button data-index="${index}" class="decrease-qty-btn w-6 h-6 bg-gray-200 rounded-full font-bold">-</button><span>${item.quantity}</span><button data-index="${index}" class="increase-qty-btn w-6 h-6 bg-gray-200 rounded-full font-bold">+</button><button data-index="${index}" class="remove-from-cart-btn text-[var(--danger-500)] hover:text-[var(--danger-600)] ml-2"><i class="fas fa-trash-alt"></i></button></div></div>`;
+            const customBox = item.customPricing
+                ? `<div class="mt-2 grid grid-cols-2 gap-2 text-xs">
+                        <label class="flex flex-col gap-1"><span class="text-[var(--text-secondary)]">Valor venda (R$)</span><input type="number" min="0" step="0.01" data-index="${index}" class="cart-custom-price w-full border rounded p-1 bg-[var(--bg-secondary)]" value="${parseFloat(item.customPrice) || 0}"></label>
+                        <label class="flex flex-col gap-1"><span class="text-[var(--text-secondary)]">Custo (R$)</span><input type="number" min="0" step="0.01" data-index="${index}" class="cart-custom-cost w-full border rounded p-1 bg-[var(--bg-secondary)]" value="${parseFloat(item.customCost) || 0}"></label>
+                   </div>`
+                : '';
+            cartItems.innerHTML += `<div class="bg-[var(--bg-tertiary)] p-3 rounded-lg">
+                <div class="flex justify-between items-start gap-2">
+                    <div class="min-w-0">
+                        <p class="font-semibold">${item.name} ${discountText}</p>
+                        <p class="text-sm text-[var(--text-secondary)]" data-role="cart-item-price">${item.quantity} x ${formatCurrency(salePrice)}</p>
+                        <label class="inline-flex items-center gap-2 mt-1 text-xs text-[var(--text-secondary)] cursor-pointer select-none">
+                            <input type="checkbox" data-index="${index}" class="toggle-custom-pricing rounded border-gray-300" ${item.customPricing ? 'checked' : ''}>
+                            <span>Personalizar valores</span>
+                        </label>
+                    </div>
+                    <div class="flex items-center gap-3 shrink-0">
+                        <button data-index="${index}" class="apply-item-discount-btn text-blue-500 hover:text-blue-700" title="Desconto"><i class="fas fa-tag"></i></button>
+                        <button data-index="${index}" class="decrease-qty-btn w-6 h-6 bg-gray-200 rounded-full font-bold">-</button>
+                        <span>${item.quantity}</span>
+                        <button data-index="${index}" class="increase-qty-btn w-6 h-6 bg-gray-200 rounded-full font-bold">+</button>
+                        <button data-index="${index}" class="remove-from-cart-btn text-[var(--danger-500)] hover:text-[var(--danger-600)] ml-2" title="Remover"><i class="fas fa-trash-alt"></i></button>
+                    </div>
+                </div>
+                ${customBox}
+            </div>`;
         });
     }
     const checkoutButton = document.getElementById('checkout-button');
@@ -1862,6 +1888,22 @@ function setReportPeriod(period) {
     }
 }
 
+function getItemSalePrice(item) {
+    if (item.customPricing) {
+        const v = parseFloat(item.customPrice);
+        return isNaN(v) ? 0 : v;
+    }
+    return parseFloat(item.price) || 0;
+}
+
+function getItemCost(item) {
+    if (item.customPricing) {
+        const v = parseFloat(item.customCost);
+        return isNaN(v) ? 0 : v;
+    }
+    return parseFloat(item.cost) || 0;
+}
+
 function updateTotals() {
     const subtotalEl = document.getElementById('subtotal');
     const discountsTotalEl = document.getElementById('discounts-total');
@@ -1869,9 +1911,9 @@ function updateTotals() {
 
     if (!subtotalEl || !discountsTotalEl || !totalEl) return;
 
-    const subtotal = cart.items.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+    const subtotal = cart.items.reduce((sum, item) => sum + (getItemSalePrice(item) * item.quantity), 0);
     let totalDiscount = cart.items.reduce((sum, item) => {
-        const itemTotal = item.price * item.quantity;
+        const itemTotal = getItemSalePrice(item) * item.quantity;
         if (item.discount.value > 0) {
             return sum + (item.discount.type === 'percentage' ? (itemTotal * item.discount.value / 100) : item.discount.value);
         }
@@ -1901,7 +1943,7 @@ function addToCart(productId) {
         if (cartItem) {
             cartItem.quantity++;
         } else {
-            cart.items.push({ ...product, quantity: 1, discount: { type: 'fixed', value: 0 } });
+            cart.items.push({ ...product, quantity: 1, discount: { type: 'fixed', value: 0 }, basePrice: product.price, baseCost: product.cost, customPricing: false, customPrice: product.price, customCost: product.cost });
         }
         renderCart();
         showToast(`'${product.name}' adicionado.`);
@@ -1935,9 +1977,9 @@ async function processSale(paymentDetails) {
     
     toggleLoading(true);
     try {
-        const subtotal = cart.items.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+        const subtotal = cart.items.reduce((sum, item) => sum + (getItemSalePrice(item) * item.quantity), 0);
         let totalDiscount = cart.items.reduce((sum, item) => {
-            const itemTotal = item.price * item.quantity;
+            const itemTotal = getItemSalePrice(item) * item.quantity;
             return sum + (item.discount.type === 'percentage' ? (itemTotal * item.discount.value / 100) : item.discount.value);
         }, 0);
         
@@ -1949,7 +1991,7 @@ async function processSale(paymentDetails) {
         
         const total = subtotal - totalDiscount;
         
-        let totalCost = cart.items.reduce((sum, item) => sum + (item.cost * item.quantity), 0);
+        let totalCost = cart.items.reduce((sum, item) => sum + (getItemCost(item) * item.quantity), 0);
 
         if (paymentDetails.netReceived !== null && paymentDetails.netReceived !== undefined && !isNaN(paymentDetails.netReceived)) {
             if (paymentDetails.netReceived < total && paymentDetails.netReceived >= 0) {
@@ -1964,8 +2006,9 @@ async function processSale(paymentDetails) {
         const transacaoId = Date.now(); 
 
         const itensParaDescricao = cart.items.map(item => ({
-            id: item.id, name: item.name, price: item.price,
-            quantity: item.quantity, cost: item.cost, discount: item.discount
+            id: item.id, name: item.name, price: getItemSalePrice(item),
+            quantity: item.quantity, cost: getItemCost(item), discount: item.discount,
+            customPricing: !!item.customPricing
         }));
 
         const methodsStr = JSON.stringify(paymentDetails.methods || [{ method: 'Dinheiro', amount: total, installments: 1 }]);
@@ -1992,13 +2035,14 @@ async function processSale(paymentDetails) {
         if (transacaoError) throw transacaoError;
 
         const itensParaInserir = cart.items.map(item => {
-            const itemTotal = item.price * item.quantity;
+            const salePrice = getItemSalePrice(item);
+            const itemTotal = salePrice * item.quantity;
             const descontoItem = item.discount.value > 0 ? (item.discount.type === 'percentage' ? (itemTotal * item.discount.value / 100) : item.discount.value) : 0;
             return {
                 transacao_id: transacaoId,
                 produto_id: item.id,
                 quantidade: item.quantity,
-                preco_unitario: item.price,
+                preco_unitario: salePrice,
                 desconto_item: descontoItem
             };
         });
@@ -2014,9 +2058,10 @@ async function processSale(paymentDetails) {
         showToast('Venda registada com sucesso na nuvem!', 'success');
         
         if (paymentDetails.status === 'Pago') {
+            const reciboItems = cart.items.map(item => ({ ...item, price: getItemSalePrice(item), cost: getItemCost(item) }));
             const transacaoRecibo = {
                 id: transacaoId, amount: total, discount: totalDiscount, method: methodsStr,
-                installments: maxInstallments, date: new Date(saleDate).getTime(), items: [...cart.items]
+                installments: maxInstallments, date: new Date(saleDate).getTime(), items: reciboItems
             };
             showReceipt(transacaoRecibo);
         }
@@ -3136,9 +3181,9 @@ function collectPaymentMethods() {
 function openPaymentModal() {
     const customerId = document.getElementById('customer-select').value;
     if (!customerId) { showToast('Por favor, selecione um cliente para continuar.', 'error'); return; }
-    const subtotal = cart.items.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+    const subtotal = cart.items.reduce((sum, item) => sum + (getItemSalePrice(item) * item.quantity), 0);
     let totalDiscount = cart.items.reduce((sum, item) => {
-        const itemTotal = item.price * item.quantity;
+        const itemTotal = getItemSalePrice(item) * item.quantity;
         return sum + (item.discount.type === 'percentage' ? (itemTotal * item.discount.value / 100) : item.discount.value);
     }, 0);
     if (cart.generalDiscount.value > 0) {
@@ -6654,6 +6699,36 @@ safeAddListener('produto-form', 'submit', function(e) {
     });
 
     safeAddListener('insumo-search-input', 'input', (e) => renderOrcamentoSuppliesList(e.target.value));
+
+    safeAddListener('cart-items', 'change', (e) => {
+        const t = e.target;
+        if (t.classList.contains('toggle-custom-pricing')) {
+            const index = parseInt(t.dataset.index);
+            const item = cart.items[index];
+            if (!item) return;
+            item.customPricing = t.checked;
+            if (item.customPricing) {
+                if (item.customPrice === undefined || item.customPrice === null || item.customPrice === '') item.customPrice = (item.basePrice ?? item.price);
+                if (item.customCost === undefined || item.customCost === null || item.customCost === '') item.customCost = (item.baseCost ?? item.cost);
+            }
+            renderCart();
+        }
+    });
+
+    safeAddListener('cart-items', 'input', (e) => {
+        const t = e.target;
+        const index = parseInt(t.dataset.index);
+        const item = cart.items[index];
+        if (!item) return;
+        if (t.classList.contains('cart-custom-price')) {
+            item.customPrice = t.value === '' ? 0 : parseFloat(t.value);
+            updateTotals();
+            const line = t.closest('.p-3')?.querySelector('[data-role="cart-item-price"]');
+            if (line) line.textContent = `${item.quantity} x ${formatCurrency(getItemSalePrice(item))}`;
+        } else if (t.classList.contains('cart-custom-cost')) {
+            item.customCost = t.value === '' ? 0 : parseFloat(t.value);
+        }
+    });
 
     document.body.addEventListener('click', e => {
         const target = e.target.closest('button, tr, div.sidebar-item');

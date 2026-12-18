@@ -38,6 +38,380 @@ let batchSales = [];
 let batchSaleKey = 0;
 const BATCH_PAYMENT_METHODS = ['Dinheiro', 'Pix', 'Cartão de Crédito', 'Cartão de Débito'];
 
+let orders = [];
+const ORDERS_STORAGE_KEY = 'pdv_orders_v1';
+
+function loadOrdersFromLocal() {
+    try {
+        const raw = localStorage.getItem(ORDERS_STORAGE_KEY);
+        orders = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(orders)) orders = [];
+    } catch (e) {
+        orders = [];
+    }
+}
+
+function saveOrders() {
+    localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(orders));
+}
+
+function normalizeOrder(row) {
+    return {
+        id: row.id,
+        customerId: row.cliente_id ?? row.customerId ?? null,
+        entryDate: row.data_entrada ?? row.entryDate ?? '',
+        deliveryDate: row.data_entrega ?? row.deliveryDate ?? '',
+        description: row.descricao ?? row.description ?? '',
+        status: row.status || 'espera',
+        createdAt: row.created_at ? new Date(row.created_at).getTime() : (row.createdAt || Date.now()),
+        updatedAt: row.updated_at ? new Date(row.updated_at).getTime() : (row.updatedAt || Date.now()),
+        deliveredAt: row.entregue_em ? new Date(row.entregue_em).getTime() : (row.deliveredAt || null)
+    };
+}
+
+async function loadOrders() {
+    loadOrdersFromLocal();
+    try {
+        const { data, error } = await supabaseClient.from('pedidos').select('*').order('created_at', { ascending: false });
+        if (error) throw error;
+        if (Array.isArray(data)) {
+            orders = data.map(normalizeOrder);
+            saveOrders();
+        }
+    } catch (e) {
+        console.warn('Pedidos: usando cache local (Supabase indisponível ou tabela ausente).', e.message || e);
+    }
+}
+
+async function persistOrderToSupabase(order) {
+    try {
+        const payload = {
+            id: order.id,
+            cliente_id: order.customerId ? Number(order.customerId) : null,
+            data_entrada: order.entryDate || null,
+            data_entrega: order.deliveryDate || null,
+            descricao: order.description,
+            status: order.status || 'espera',
+            created_at: new Date(order.createdAt || Date.now()).toISOString(),
+            updated_at: new Date(order.updatedAt || Date.now()).toISOString()
+        };
+        if (order.deliveredAt) payload.entregue_em = new Date(order.deliveredAt).toISOString();
+        let { error } = await supabaseClient.from('pedidos').upsert(payload, { onConflict: 'id' });
+        if (error && payload.entregue_em && (error.message || '').includes('entregue_em')) {
+            delete payload.entregue_em;
+            ({ error } = await supabaseClient.from('pedidos').upsert(payload, { onConflict: 'id' }));
+        }
+        if (error) throw error;
+        return true;
+    } catch (e) {
+        console.warn('Pedido salvo localmente; falha ao sincronizar com Supabase.', e.message || e);
+        showToast('Pedido salvo localmente (sem conexão com Supabase).', 'error');
+        return false;
+    }
+}
+
+async function deleteOrderFromSupabase(orderId) {
+    try {
+        const { error } = await supabaseClient.from('pedidos').delete().eq('id', orderId);
+        if (error) throw error;
+        return true;
+    } catch (e) {
+        console.warn('Falha ao excluir pedido no Supabase.', e.message || e);
+        return false;
+    }
+}
+
+function getOrderCustomerName(customerId) {
+    const c = customers.find(x => String(x.id) === String(customerId));
+    return c ? c.name : 'Cliente não informado';
+}
+
+function escapeHtml(str) {
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function formatDateBR(dateStr) {
+    if (!dateStr) return '-';
+    const d = new Date(dateStr + 'T00:00:00');
+    if (isNaN(d.getTime())) return dateStr;
+    return d.toLocaleDateString('pt-BR');
+}
+
+function renderOrders() {
+    const cols = {
+        espera: document.getElementById('orders-col-espera'),
+        producao: document.getElementById('orders-col-producao'),
+        pronto: document.getElementById('orders-col-pronto')
+    };
+    if (!cols.espera) return;
+    Object.values(cols).forEach(col => col.innerHTML = '');
+
+    const counts = { espera: 0, producao: 0, pronto: 0 };
+    const sorted = [...orders].sort((a, b) => {
+        const da = a.entryDate || '9999-12-31';
+        const db = b.entryDate || '9999-12-31';
+        if (da !== db) return da.localeCompare(db);
+        return (a.createdAt || 0) - (b.createdAt || 0);
+    });
+
+    sorted.forEach(order => {
+        if (order.status === 'entregue') return;
+        const status = cols[order.status] ? order.status : 'espera';
+        counts[status]++;
+        const card = document.createElement('div');
+        card.className = 'order-card bg-white rounded-xl shadow border border-gray-200 p-3 cursor-grab active:cursor-grabbing';
+        card.draggable = true;
+        card.dataset.id = order.id;
+        const borderColor = status === 'espera' ? 'border-l-4 border-l-red-500' : status === 'producao' ? 'border-l-4 border-l-yellow-500' : 'border-l-4 border-l-green-500';
+        card.className += ' ' + borderColor;
+        if (order._justMoved) { card.className += ' just-moved'; delete order._justMoved; }
+        const delivery = order.deliveryDate ? formatDateBR(order.deliveryDate) : 'Sem data';
+        const entry = order.entryDate ? formatDateBR(order.entryDate) : '-';
+        const statusLabel = status === 'espera' ? 'Em espera' : status === 'producao' ? 'Em produção' : 'Pronto';
+        const statusBadge = status === 'espera' ? 'bg-red-100 text-red-700' : status === 'producao' ? 'bg-yellow-100 text-yellow-800' : 'bg-green-100 text-green-700';
+        card.innerHTML = `
+            <div class="flex items-start justify-between gap-2">
+                <p class="font-bold text-[15px] text-gray-800 leading-snug break-words">${escapeHtml(order.description)}</p>
+                <div class="flex items-center gap-1 shrink-0">
+                    <button type="button" class="edit-order-btn text-gray-400 hover:text-blue-600 p-1" data-id="${order.id}" title="Editar"><i class="fas fa-pen"></i></button>
+                    <button type="button" class="delete-order-btn text-gray-400 hover:text-red-600 p-1" data-id="${order.id}" title="Excluir"><i class="fas fa-trash-alt"></i></button>
+                </div>
+            </div>
+            <div class="mt-2 flex flex-wrap items-center gap-2">
+                <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${statusBadge}">${statusLabel}</span>
+            </div>
+            <div class="mt-2 text-[13px] text-gray-600 space-y-1.5 font-medium">
+                <p><i class="fas fa-user w-4 mr-1 text-gray-400"></i>${escapeHtml(getOrderCustomerName(order.customerId))}</p>
+                <p><i class="fas fa-sign-in-alt w-4 mr-1 text-gray-400"></i>Entrada: <span class="text-gray-800">${entry}</span></p>
+                <p><i class="fas fa-truck w-4 mr-1 text-gray-400"></i>Entrega: <span class="font-semibold ${order.deliveryDate ? 'text-gray-900' : 'text-gray-400'}">${delivery}</span></p>
+            </div>
+            ${status === 'pronto' ? `
+            <div class="mt-3 flex justify-end border-t border-gray-100 pt-2">
+                <button type="button" class="deliver-order-btn inline-flex items-center gap-2 rounded bg-green-600 hover:bg-green-700 text-white text-[13px] font-bold px-3 py-2 shadow-sm" data-id="${order.id}" title="Pedido Entregue">
+                    <i class="fas fa-check-double"></i> Pedido Entregue
+                </button>
+            </div>
+            ` : ''}
+        `;
+        cols[status].appendChild(card);
+    });
+
+    ['espera','producao','pronto'].forEach(s => {
+        const el = document.getElementById('count-' + s);
+        if (el) el.textContent = counts[s];
+        if (cols[s] && counts[s] === 0) {
+            cols[s].innerHTML = '<p class="text-center text-sm text-[var(--text-secondary)] py-6">Nenhum pedido</p>';
+        }
+    });
+
+    renderDeliveredOrders();
+}
+
+let _ordersKanbanReady = false;
+function setupOrdersKanban() {
+    if (_ordersKanbanReady) return;
+    _ordersKanbanReady = true;
+    const cols = document.querySelectorAll('.orders-column');
+    cols.forEach(col => {
+        col.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            col.classList.add('drag-over');
+        });
+        col.addEventListener('dragleave', (e) => {
+            if (!col.contains(e.relatedTarget)) col.classList.remove('drag-over');
+        });
+        col.addEventListener('drop', async (e) => {
+            e.preventDefault();
+            col.classList.remove('drag-over');
+            const id = e.dataTransfer.getData('text/order-id');
+            const order = orders.find(o => String(o.id) === String(id));
+            if (!order) return;
+            const newStatus = col.dataset.status;
+            if (!newStatus || order.status === newStatus) return;
+            order.status = newStatus;
+            order.updatedAt = Date.now();
+            order._justMoved = true;
+            saveOrders();
+            renderOrders();
+            await persistOrderToSupabase(order);
+        });
+    });
+
+    document.addEventListener('dragstart', (e) => {
+        if (e.target.closest('button')) { e.preventDefault(); return; }
+        const card = e.target.closest('.order-card');
+        if (!card) return;
+        e.dataTransfer.setData('text/order-id', card.dataset.id);
+        e.dataTransfer.effectAllowed = 'move';
+        card.classList.add('dragging');
+    });
+    document.addEventListener('dragend', (e) => {
+        const card = e.target.closest('.order-card');
+        if (card) card.classList.remove('dragging');
+    });
+}
+
+function renderOrderCustomerSelect() {
+    const sel = document.getElementById('order-customer-select');
+    if (!sel) return;
+    const current = sel.value;
+    sel.innerHTML = '<option value="">Selecione...</option>';
+    customers.forEach(c => {
+        const opt = document.createElement('option');
+        opt.value = c.id;
+        opt.textContent = c.name;
+        sel.appendChild(opt);
+    });
+    if (current) sel.value = current;
+}
+
+let editingOrderId = null;
+
+function resetOrderForm() {
+    editingOrderId = null;
+    const form = document.getElementById('order-form');
+    if (form) form.reset();
+    const entry = document.getElementById('order-entry-date');
+    if (entry) entry.value = new Date().toISOString().slice(0,10);
+    const submitBtn = document.getElementById('order-submit-btn');
+    if (submitBtn) submitBtn.innerHTML = '<i class="fas fa-save mr-1"></i>Salvar Pedido';
+    const cancelBtn = document.getElementById('order-cancel-edit-btn');
+    if (cancelBtn) cancelBtn.classList.add('hidden');
+    const title = document.getElementById('order-form-title');
+    if (title) title.innerHTML = '<i class="fas fa-plus-circle text-[var(--primary-600)] mr-2"></i>Novo Pedido / Orçamento';
+}
+
+function openEditOrder(orderId) {
+    const order = orders.find(o => String(o.id) === String(orderId));
+    if (!order) return;
+    editingOrderId = order.id;
+    document.getElementById('order-customer-select').value = order.customerId ?? '';
+    document.getElementById('order-entry-date').value = order.entryDate || '';
+    document.getElementById('order-delivery-date').value = order.deliveryDate || '';
+    document.getElementById('order-description').value = order.description || '';
+    const submitBtn = document.getElementById('order-submit-btn');
+    if (submitBtn) submitBtn.innerHTML = '<i class="fas fa-save mr-1"></i>Salvar Alterações';
+    const cancelBtn = document.getElementById('order-cancel-edit-btn');
+    if (cancelBtn) cancelBtn.classList.remove('hidden');
+    const title = document.getElementById('order-form-title');
+    if (title) title.innerHTML = '<i class="fas fa-pen text-[var(--primary-600)] mr-2"></i>Editar Pedido / Orçamento';
+    const view = document.getElementById('pedidos-view');
+    if (view) view.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+async function handleOrderFormSubmit(e) {
+    e.preventDefault();
+    const customerId = document.getElementById('order-customer-select').value;
+    const entryDate = document.getElementById('order-entry-date').value;
+    const deliveryDate = document.getElementById('order-delivery-date').value;
+    const description = document.getElementById('order-description').value.trim();
+    if (!description) { showToast('Informe a descrição do pedido.', 'error'); return; }
+    if (!entryDate) { showToast('Informe a data de entrada.', 'error'); return; }
+
+    if (editingOrderId) {
+        const order = orders.find(o => String(o.id) === String(editingOrderId));
+        if (!order) { resetOrderForm(); return; }
+        order.customerId = customerId ? (isNaN(Number(customerId)) ? customerId : Number(customerId)) : null;
+        order.entryDate = entryDate;
+        order.deliveryDate = deliveryDate || '';
+        order.description = description;
+        order.updatedAt = Date.now();
+        order._justMoved = true;
+        saveOrders();
+        renderOrders();
+        await persistOrderToSupabase(order);
+        resetOrderForm();
+        showToast('Pedido atualizado com sucesso!', 'success');
+        return;
+    }
+
+    const order = {
+        id: Date.now(),
+        customerId: customerId ? (isNaN(Number(customerId)) ? customerId : Number(customerId)) : null,
+        entryDate,
+        deliveryDate: deliveryDate || '',
+        description,
+        status: 'espera',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        _justMoved: true
+    };
+    orders.push(order);
+    saveOrders();
+    renderOrders();
+    await persistOrderToSupabase(order);
+    resetOrderForm();
+    showToast('Pedido salvo com sucesso!', 'success');
+}
+
+function deleteOrder(orderId) {
+    openConfirmationModal('Excluir Pedido', 'Tem certeza que deseja excluir este pedido?', async () => {
+        orders = orders.filter(o => String(o.id) !== String(orderId));
+        saveOrders();
+        renderOrders();
+        await deleteOrderFromSupabase(orderId);
+        if (String(editingOrderId) === String(orderId)) resetOrderForm();
+        showToast('Pedido excluído.', 'success');
+    });
+}
+
+async function markOrderDelivered(orderId) {
+    const order = orders.find(o => String(o.id) === String(orderId));
+    if (!order || order.status !== 'pronto') return;
+    order.status = 'entregue';
+    order.deliveredAt = Date.now();
+    order.updatedAt = Date.now();
+    order._justMoved = true;
+    saveOrders();
+    renderOrders();
+    await persistOrderToSupabase(order);
+    showToast('Pedido marcado como entregue!', 'success');
+}
+
+function renderDeliveredOrders() {
+    const list = document.getElementById('delivered-orders-list');
+    const countEl = document.getElementById('count-entregue');
+    if (!list) return;
+    const delivered = orders
+        .filter(o => o.status === 'entregue')
+        .sort((a, b) => (b.deliveredAt || b.updatedAt || 0) - (a.deliveredAt || a.updatedAt || 0));
+    if (countEl) countEl.textContent = delivered.length;
+    if (delivered.length === 0) {
+        list.innerHTML = '<p class="text-center text-sm text-[var(--text-secondary)] py-4">Nenhum pedido entregue ainda.</p>';
+        return;
+    }
+    list.innerHTML = '';
+    delivered.forEach(order => {
+        const item = document.createElement('div');
+        item.className = 'bg-white rounded-lg border border-slate-200 border-l-4 border-l-emerald-500 p-3 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3';
+        if (order._justMoved) { item.className += ' just-moved'; delete order._justMoved; }
+        const deliveredDate = order.deliveredAt ? new Date(order.deliveredAt).toLocaleDateString('pt-BR') : formatDateBR(order.deliveryDate);
+        item.innerHTML = `
+            <div class="min-w-0">
+                <div class="flex items-center gap-2 flex-wrap">
+                    <p class="font-bold text-[15px] text-gray-800 break-words">${escapeHtml(order.description)}</p>
+                    <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-700">Entregue</span>
+                </div>
+                <div class="mt-1.5 text-[13px] text-gray-600 space-y-1 font-medium">
+                    <p><i class="fas fa-user w-4 mr-1 text-gray-400"></i>${escapeHtml(getOrderCustomerName(order.customerId))}</p>
+                    <p><i class="fas fa-calendar-check w-4 mr-1 text-gray-400"></i>Entregue em: <span class="text-gray-800">${deliveredDate}</span>
+                    <span class="mx-2 text-gray-300">|</span>
+                    <i class="fas fa-sign-in-alt mr-1 text-gray-400"></i>Entrada: <span class="text-gray-800">${formatDateBR(order.entryDate)}</span></p>
+                </div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0 self-end sm:self-start">
+                <button type="button" class="delete-order-btn text-gray-400 hover:text-red-600 p-1" data-id="${order.id}" title="Excluir"><i class="fas fa-trash-alt"></i></button>
+            </div>
+        `;
+        list.appendChild(item);
+    });
+}
+
 // --- MÓDULO DE SERVIÇOS ---
 let serviceCategories = [];
 let services = [];
@@ -493,6 +867,8 @@ function initializeAppUI() {
     updateCashBalance();
     renderCustomers();
     renderCategoryFilters();
+    loadOrders().then(renderOrders);
+    setupOrdersKanban();
 
     if (!areEventListenersAdded) {
         addEventListeners();
@@ -818,12 +1194,18 @@ function renderCustomers(filter = '') {
     if(!customersList || !customerSelect) return;
     customersList.innerHTML = '';
     customerSelect.innerHTML = '<option value="">Nenhum cliente selecionado</option>';
+    const orderCustomerSelect = document.getElementById('order-customer-select');
+    const orderCustomerPrev = orderCustomerSelect ? orderCustomerSelect.value : '';
+    if (orderCustomerSelect) orderCustomerSelect.innerHTML = '<option value="">Selecione...</option>';
     const sorted = [...customers].sort((a, b) => a.name.localeCompare(b.name));
     const filtered = filter ? sorted.filter(c => c.name.toLowerCase().includes(filter.toLowerCase())) : sorted;
     filtered.forEach(customer => {
-        customersList.innerHTML += `<div class="flex justify-between items-center p-2 border-b border-[var(--border-color)]"><p>${customer.name} <span class="text-sm text-[var(--text-secondary)]">${customer.contact}</span></p><div><button data-id="${customer.id}" class="edit-customer-btn text-blue-500 hover:text-blue-700 p-1"><i class="fas fa-edit"></i></button><button data-id="${customer.id}" class="delete-customer-btn text-red-500 hover:text-red-700 p-1"><i class="fas fa-trash"></i></button></div></div>`;
+        customersList.innerHTML += `<div class="flex justify-between items-center p-2 border-b border-[var(--border-color)]"><p>${customer.name} <span class="text-sm text-[var(--text-secondary)]">${customer.contact || ''}</span></p><div><button data-id="${customer.id}" class="edit-customer-btn text-blue-500 hover:text-blue-700 p-1"><i class="fas fa-edit"></i></button><button data-id="${customer.id}" class="delete-customer-btn text-red-500 hover:text-red-700 p-1"><i class="fas fa-trash"></i></button></div></div>`;
         customerSelect.innerHTML += `<option value="${customer.id}">${customer.name}</option>`;
+        if (orderCustomerSelect) orderCustomerSelect.innerHTML += `<option value="${customer.id}">${customer.name}</option>`;
     });
+    if (orderCustomerSelect && orderCustomerPrev) orderCustomerSelect.value = orderCustomerPrev;
+    renderOrders();
 }
 
 function getReportDateRange(period, month, year) {
@@ -4787,7 +5169,7 @@ async function handleEditSale(e) {
 
 function switchView(viewId) {
     stopAutoSave();
-    ['dashboard-view', 'pos-view', 'orcamento-view', 'maquinas-view', 'insumos-view', 'filamentos-view', 'produtos-view', 'servicos-view'].forEach(id => {
+    ['dashboard-view', 'pos-view', 'pedidos-view', 'orcamento-view', 'maquinas-view', 'insumos-view', 'filamentos-view', 'produtos-view', 'servicos-view'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.classList.add('hidden');
     });
@@ -4804,6 +5186,12 @@ function switchView(viewId) {
     if (viewId === 'pos-view') {
         renderCategoryFilters();
         renderProducts();
+    }
+    if (viewId === 'pedidos-view') {
+        renderOrderCustomerSelect();
+        const entry = document.getElementById('order-entry-date');
+        if (entry && !entry.value) entry.value = new Date().toISOString().slice(0,10);
+        loadOrders().then(renderOrders);
     }
     if (viewId === 'orcamento-view') {
         initOrcamentoModule();
@@ -6537,7 +6925,32 @@ safeAddListener('produto-form', 'submit', function(e) {
         }
     });
     
-    safeAddListener('add-customer-form', 'submit', function(e) { e.preventDefault(); addCustomer(this.elements.customerName.value, this.elements.customerContact.value); this.reset(); });
+    safeAddListener('add-customer-form', 'submit', async function(e) { 
+        e.preventDefault(); 
+        const created = await addCustomer(this.elements.customerName.value, this.elements.customerContact.value); 
+        if (created) {
+            this.reset();
+            if (window._orderCustomerPending) {
+                const sel = document.getElementById('order-customer-select');
+                if (sel) sel.value = created.id;
+                window._orderCustomerPending = false;
+            }
+        }
+    });
+    safeAddListener('order-form', 'submit', handleOrderFormSubmit);
+    safeAddListener('order-form', 'reset', () => { setTimeout(resetOrderForm, 0); });
+    safeAddListener('order-cancel-edit-btn', 'click', resetOrderForm);
+    safeAddListener('toggle-delivered-history', 'click', () => {
+        const panel = document.getElementById('delivered-history-panel');
+        const chevron = document.getElementById('delivered-history-chevron');
+        if (!panel) return;
+        panel.classList.toggle('hidden');
+        if (chevron) chevron.classList.toggle('rotate-180');
+    });
+    safeAddListener('order-new-customer-btn', 'click', () => {
+        window._orderCustomerPending = true;
+        openModal('modal-clientes');
+    });
     
     safeAddListener('client-search-input', 'input', (e) => renderCustomers(e.target.value));
     
@@ -6783,6 +7196,15 @@ safeAddListener('produto-form', 'submit', function(e) {
             openEditCustomerModal(parseInt(dataset.id));
         } else if (classList.contains('delete-customer-btn')) {
             deleteCustomer(parseInt(dataset.id));
+        } else if (classList.contains('delete-order-btn') || target.closest('.delete-order-btn')) {
+            const btn = target.closest('.delete-order-btn') || target;
+            deleteOrder(btn.dataset.id);
+        } else if (classList.contains('edit-order-btn') || target.closest('.edit-order-btn')) {
+            const btn = target.closest('.edit-order-btn') || target;
+            openEditOrder(btn.dataset.id);
+        } else if (classList.contains('deliver-order-btn') || target.closest('.deliver-order-btn')) {
+            const btn = target.closest('.deliver-order-btn') || target;
+            markOrderDelivered(btn.dataset.id);
         } else if (classList.contains('open-sale-details-btn')) {
             openSaleDetailsModal(parseInt(dataset.id));
         } else if (classList.contains('cancel-sale-btn')) {
@@ -6881,7 +7303,7 @@ safeAddListener('produto-form', 'submit', function(e) {
                     const isKit = b.isKit || b.produto?.startsWith('KIT - ');
                     const qtd = isKit ? 1 : (b.quantidade || 1);
                     const precoProd = isKit ? b.precoFinal : (b.precoFinal / qtd);
-                    const custoComTaxaTotal = b.custoTotal + (b.custoMarketplace ?? (isMarketplaceMode(b.modoCalculo) ? (b.precoFinal * (b.taxa || 0) / 100 + (b.taxaFixa || 0)) : 0));
+                    const custoComTaxaTotal = b.custoTotal + (b.custoMarketplace ? (isMarketplaceMode(b.modoCalculo) ? (b.precoFinal * (b.taxa || 0) / 100 + (b.taxaFixa || 0)) : 0) : 0);
                     const custoProd = isKit ? custoComTaxaTotal : (custoComTaxaTotal / qtd);
                     await addProduct(b.produto, precoProd, custoProd, 1, '', b.modoCalculo);
                     const novo = products.find(p => p.name.toLowerCase() === b.produto.toLowerCase());
@@ -8865,7 +9287,7 @@ function resetBudgetForm() {
     orcPrecoFinalChanged = false;
     editingBudgetId = null;
     lastAutoSaveState = '';
-    document.getElementById('salvar-orcamento-btn').textContent = 'Salvar Or��amento';
+    document.getElementById('salvar-orcamento-btn').textContent = 'Salvar Orçamento';
     loadOrcamentoAdvancedConfig();
     toggleOrcamentoMode();
     calculateBudget();
@@ -8875,7 +9297,7 @@ function resetBudgetForm() {
         canal: 'venda_direta', vendaLojista: false, qtdMin: getQtdMinimaPadrao(),
         margemCanal: getMargemPadraoCanal('venda_direta')
     });
-    showToast('Novo or��amento iniciado!');
+    showToast('Novo orçamento iniciado!');
     startAutoSave();
 }
 
@@ -9110,7 +9532,7 @@ function deleteRascunho(id) {
         try { localStorage.setItem('orcamentoRascunhos', JSON.stringify(rascunhos)); } catch (e) { console.error(e); }
         if (editingBudgetId === id) {
             editingBudgetId = null;
-            document.getElementById('salvar-orcamento-btn').textContent = 'Salvar Or??amento';
+            document.getElementById('salvar-orcamento-btn').textContent = 'Salvar Orçamento';
         }
         renderRascunhos();
     });

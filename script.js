@@ -190,13 +190,14 @@ function renderOrders() {
                 <p><i class="fas fa-sign-in-alt w-4 mr-1 text-gray-400"></i>Entrada: <span class="text-gray-800">${entry}</span></p>
                 <p><i class="fas fa-truck w-4 mr-1 text-gray-400"></i>Entrega: <span class="font-semibold ${order.deliveryDate ? 'text-gray-900' : 'text-gray-400'}">${delivery}</span></p>
             </div>
-            ${status === 'pronto' ? `
-            <div class="mt-3 flex justify-end border-t border-gray-100 pt-2">
+            <div class="mt-3 pt-2 border-t border-gray-100 flex items-center justify-between gap-2">
+                <span class="text-[11px] text-gray-400"><i class="fas fa-eye mr-1"></i>Clique para ver descrição</span>
+                ${status === 'pronto' ? `
                 <button type="button" class="deliver-order-btn inline-flex items-center gap-2 rounded bg-green-600 hover:bg-green-700 text-white text-[13px] font-bold px-3 py-2 shadow-sm" data-id="${order.id}" title="Pedido Entregue">
                     <i class="fas fa-check-double"></i> Pedido Entregue
                 </button>
+                ` : ''}
             </div>
-            ` : ''}
         `;
         cols[status].appendChild(card);
     });
@@ -349,6 +350,69 @@ async function handleOrderFormSubmit(e) {
     showToast('Pedido salvo com sucesso!', 'success');
 }
 
+function openOrderDetails(orderId) {
+    const order = orders.find(o => String(o.id) === String(orderId));
+    if (!order) return;
+    const statusLabel = order.status === 'espera' ? 'Em espera' : order.status === 'producao' ? 'Em produção' : order.status === 'pronto' ? 'Pronto' : 'Entregue';
+    const statusBadge = order.status === 'espera' ? 'bg-red-100 text-red-700' : order.status === 'producao' ? 'bg-yellow-100 text-yellow-800' : order.status === 'pronto' ? 'bg-green-100 text-green-700' : 'bg-emerald-100 text-emerald-700';
+    let modal = document.getElementById('modal-order-details');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'modal-order-details';
+        modal.className = 'fixed inset-0 z-[200] hidden items-center justify-center bg-black/50 p-4';
+        modal.innerHTML = `
+            <div class="bg-white w-full max-w-lg rounded-xl shadow-xl overflow-hidden">
+                <div class="px-5 py-4 border-b border-gray-200 flex items-center justify-between">
+                    <h2 class="text-lg font-bold text-gray-800"><i class="fas fa-clipboard-list mr-2 text-[var(--primary-600)]"></i>Detalhes do Pedido</h2>
+                    <button type="button" class="close-order-details text-gray-400 hover:text-gray-700 text-xl leading-none" title="Fechar">&times;</button>
+                </div>
+                <div id="order-details-body" class="p-5"></div>
+                <div class="px-5 py-3 bg-gray-50 border-t border-gray-200 flex justify-end">
+                    <button type="button" class="close-order-details px-4 py-2 rounded bg-gray-200 text-gray-800 text-sm font-semibold hover:bg-gray-300">Fechar</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(modal);
+        modal.addEventListener('click', (e) => {
+            if (e.target === modal || e.target.closest('.close-order-details')) closeModal('modal-order-details');
+        });
+    }
+    const deliveredDate = order.deliveredAt ? new Date(order.deliveredAt).toLocaleDateString('pt-BR') : '';
+    document.getElementById('order-details-body').innerHTML = `
+        <div class="flex items-center gap-2 mb-4">
+            <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold ${statusBadge}">${statusLabel}</span>
+            <span class="text-xs text-gray-400">Pedido #${escapeHtml(order.id)}</span>
+        </div>
+        <div class="space-y-3 text-sm">
+            <div>
+                <p class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-1">Cliente</p>
+                <p class="text-gray-800 font-medium">${escapeHtml(getOrderCustomerName(order.customerId))}</p>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                    <p class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-1">Data de entrada</p>
+                    <p class="text-gray-800 font-medium">${formatDateBR(order.entryDate)}</p>
+                </div>
+                <div>
+                    <p class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-1">Data de entrega</p>
+                    <p class="text-gray-800 font-medium">${formatDateBR(order.deliveryDate)}</p>
+                </div>
+            </div>
+            ${deliveredDate ? `
+            <div>
+                <p class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-1">Entregue em</p>
+                <p class="text-gray-800 font-medium">${deliveredDate}</p>
+            </div>
+            ` : ''}
+            <div>
+                <p class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-1">Descrição</p>
+                <div class="rounded-lg bg-gray-50 border border-gray-200 p-3 text-gray-800 whitespace-pre-wrap break-words">${escapeHtml(order.description)}</div>
+            </div>
+        </div>
+    `;
+    openModal('modal-order-details');
+}
+
 function deleteOrder(orderId) {
     openConfirmationModal('Excluir Pedido', 'Tem certeza que deseja excluir este pedido?', async () => {
         orders = orders.filter(o => String(o.id) !== String(orderId));
@@ -373,24 +437,72 @@ async function markOrderDelivered(orderId) {
     showToast('Pedido marcado como entregue!', 'success');
 }
 
+function getDeliveredDate(order) {
+    if (order.deliveredAt) return new Date(order.deliveredAt);
+    if (order.deliveryDate) return new Date(order.deliveryDate + 'T00:00:00');
+    if (order.updatedAt) return new Date(order.updatedAt);
+    return null;
+}
+
+function populateDeliveredFilters() {
+    const monthSelect = document.getElementById('delivered-month-filter');
+    const yearSelect = document.getElementById('delivered-year-filter');
+    if (!monthSelect || !yearSelect) return;
+    const selectedMonth = monthSelect.value;
+    const selectedYear = yearSelect.value;
+    const monthNames = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
+    monthSelect.innerHTML = '<option value="">Todos os meses</option>' + monthNames.map((m, i) => `<option value="${i}">${m}</option>`).join('');
+    const years = new Set();
+    const currentYear = new Date().getFullYear();
+    for (let y = currentYear; y >= 2020; y--) years.add(y);
+    orders.filter(o => o.status === 'entregue').forEach(o => {
+        const d = getDeliveredDate(o);
+        if (d && !isNaN(d.getTime())) years.add(d.getFullYear());
+    });
+    yearSelect.innerHTML = '<option value="">Todos os anos</option>' + [...years].sort((a, b) => b - a).map(y => `<option value="${y}">${y}</option>`).join('');
+    monthSelect.value = selectedMonth;
+    yearSelect.value = selectedYear;
+}
+
 function renderDeliveredOrders() {
     const list = document.getElementById('delivered-orders-list');
     const countEl = document.getElementById('count-entregue');
     if (!list) return;
-    const delivered = orders
-        .filter(o => o.status === 'entregue')
-        .sort((a, b) => (b.deliveredAt || b.updatedAt || 0) - (a.deliveredAt || a.updatedAt || 0));
+    populateDeliveredFilters();
+    const monthValue = document.getElementById('delivered-month-filter')?.value || '';
+    const yearValue = document.getElementById('delivered-year-filter')?.value || '';
+    const filterMonth = monthValue !== '' ? parseInt(monthValue, 10) : null;
+    const filterYear = yearValue !== '' ? parseInt(yearValue, 10) : null;
+    const allDelivered = orders.filter(o => o.status === 'entregue');
+    const delivered = allDelivered
+        .filter(o => {
+            const d = getDeliveredDate(o);
+            if (!d || isNaN(d.getTime())) return filterMonth === null && filterYear === null;
+            if (filterMonth !== null && d.getMonth() !== filterMonth) return false;
+            if (filterYear !== null && d.getFullYear() !== filterYear) return false;
+            return true;
+        })
+        .sort((a, b) => {
+            const da = getDeliveredDate(a);
+            const db = getDeliveredDate(b);
+            return (db ? db.getTime() : 0) - (da ? da.getTime() : 0);
+        });
     if (countEl) countEl.textContent = delivered.length;
     if (delivered.length === 0) {
-        list.innerHTML = '<p class="text-center text-sm text-[var(--text-secondary)] py-4">Nenhum pedido entregue ainda.</p>';
+        const message = allDelivered.length === 0
+            ? 'Nenhum pedido entregue ainda.'
+            : 'Nenhum pedido entregue para o filtro selecionado.';
+        list.innerHTML = `<p class="text-center text-sm text-[var(--text-secondary)] py-4">${message}</p>`;
         return;
     }
     list.innerHTML = '';
     delivered.forEach(order => {
         const item = document.createElement('div');
-        item.className = 'bg-white rounded-lg border border-slate-200 border-l-4 border-l-emerald-500 p-3 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3';
+        item.className = 'delivered-order-item cursor-pointer bg-white rounded-lg border border-slate-200 border-l-4 border-l-emerald-500 p-3 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3';
+        item.dataset.id = order.id;
         if (order._justMoved) { item.className += ' just-moved'; delete order._justMoved; }
-        const deliveredDate = order.deliveredAt ? new Date(order.deliveredAt).toLocaleDateString('pt-BR') : formatDateBR(order.deliveryDate);
+        const deliveredDateObj = getDeliveredDate(order);
+        const deliveredDate = deliveredDateObj && !isNaN(deliveredDateObj.getTime()) ? deliveredDateObj.toLocaleDateString('pt-BR') : '-';
         item.innerHTML = `
             <div class="min-w-0">
                 <div class="flex items-center gap-2 flex-wrap">
@@ -5169,7 +5281,7 @@ async function handleEditSale(e) {
 
 function switchView(viewId) {
     stopAutoSave();
-    ['dashboard-view', 'pos-view', 'pedidos-view', 'orcamento-view', 'maquinas-view', 'insumos-view', 'filamentos-view', 'produtos-view', 'servicos-view'].forEach(id => {
+    ['dashboard-view', 'pos-view', 'pedidos-view', 'entregues-view', 'orcamento-view', 'maquinas-view', 'insumos-view', 'filamentos-view', 'produtos-view', 'servicos-view'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.classList.add('hidden');
     });
@@ -5192,6 +5304,9 @@ function switchView(viewId) {
         const entry = document.getElementById('order-entry-date');
         if (entry && !entry.value) entry.value = new Date().toISOString().slice(0,10);
         loadOrders().then(renderOrders);
+    }
+    if (viewId === 'entregues-view') {
+        loadOrders().then(renderDeliveredOrders);
     }
     if (viewId === 'orcamento-view') {
         initOrcamentoModule();
@@ -6940,12 +7055,14 @@ safeAddListener('produto-form', 'submit', function(e) {
     safeAddListener('order-form', 'submit', handleOrderFormSubmit);
     safeAddListener('order-form', 'reset', () => { setTimeout(resetOrderForm, 0); });
     safeAddListener('order-cancel-edit-btn', 'click', resetOrderForm);
-    safeAddListener('toggle-delivered-history', 'click', () => {
-        const panel = document.getElementById('delivered-history-panel');
-        const chevron = document.getElementById('delivered-history-chevron');
-        if (!panel) return;
-        panel.classList.toggle('hidden');
-        if (chevron) chevron.classList.toggle('rotate-180');
+    safeAddListener('delivered-month-filter', 'change', renderDeliveredOrders);
+    safeAddListener('delivered-year-filter', 'change', renderDeliveredOrders);
+    safeAddListener('delivered-filter-clear', 'click', () => {
+        const monthSelect = document.getElementById('delivered-month-filter');
+        const yearSelect = document.getElementById('delivered-year-filter');
+        if (monthSelect) monthSelect.value = '';
+        if (yearSelect) yearSelect.value = '';
+        renderDeliveredOrders();
     });
     safeAddListener('order-new-customer-btn', 'click', () => {
         window._orderCustomerPending = true;
@@ -7144,7 +7261,7 @@ safeAddListener('produto-form', 'submit', function(e) {
     });
 
     document.body.addEventListener('click', e => {
-        const target = e.target.closest('button, tr, div.sidebar-item');
+        const target = e.target.closest('button, tr, div.sidebar-item, .order-card, .delivered-order-item');
         if (!target) return;
 
         const classList = target.classList;
@@ -7205,6 +7322,9 @@ safeAddListener('produto-form', 'submit', function(e) {
         } else if (classList.contains('deliver-order-btn') || target.closest('.deliver-order-btn')) {
             const btn = target.closest('.deliver-order-btn') || target;
             markOrderDelivered(btn.dataset.id);
+        } else if (target.closest('.order-card') || target.closest('.delivered-order-item')) {
+            const card = target.closest('.order-card') || target.closest('.delivered-order-item');
+            if (card && card.dataset.id) openOrderDetails(card.dataset.id);
         } else if (classList.contains('open-sale-details-btn')) {
             openSaleDetailsModal(parseInt(dataset.id));
         } else if (classList.contains('cancel-sale-btn')) {

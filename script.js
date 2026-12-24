@@ -20,6 +20,8 @@ let dashboardSalesChart;
 let dashboardBudgetChart;
 let dashboardSalesTypeChart;
 let dashboardSalesCategoryChart;
+let dreCostChart = null;
+let feiraCosts = [];
 let currentReportPeriod = 'daily';
 let reportFilters = {
     dateFrom: null,
@@ -40,6 +42,7 @@ const BATCH_PAYMENT_METHODS = ['Dinheiro', 'Pix', 'Cartão de Crédito', 'Cartã
 
 let orders = [];
 const ORDERS_STORAGE_KEY = 'pdv_orders_v1';
+const FEIRA_COSTS_STORAGE_KEY = 'gestaoPapelariaFeiraCosts_v1';
 
 function loadOrdersFromLocal() {
     try {
@@ -53,6 +56,48 @@ function loadOrdersFromLocal() {
 
 function saveOrders() {
     localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(orders));
+}
+
+function normalizeFeiraCost(row) {
+    return {
+        id: row.id,
+        date: row.date || row.data_inicio || row.dataInicio || '',
+        endDate: row.endDate || row.data_fim || row.dataFim || (row.date || row.data_inicio || ''),
+        nome: row.nome || row.name || '',
+        pagamento: parseFloat(row.pagamento ?? row.custo_evento ?? row.custoEvento ?? 0) || 0,
+        alimentacao: parseFloat(row.alimentacao ?? row.custo_alimentacao ?? 0) || 0,
+        deslocamento: parseFloat(row.deslocamento ?? row.custo_deslocamento ?? 0) || 0,
+        outros: parseFloat(row.outros ?? row.custo_outros ?? 0) || 0,
+        outrosDescricao: row.outrosDescricao || row.outros_descricao || row.descricao_outros || ''
+    };
+}
+
+function loadFeiraCostsFromLocal() {
+    try {
+        const raw = localStorage.getItem(FEIRA_COSTS_STORAGE_KEY);
+        const arr = raw ? JSON.parse(raw) : [];
+        feiraCosts = Array.isArray(arr) ? arr.map(normalizeFeiraCost) : [];
+    } catch (e) {
+        feiraCosts = [];
+    }
+}
+
+async function loadFeiraCosts() {
+    // carrega do banco; fallback local se tabela n?o existir
+    try {
+        const { data, error } = await supabaseClient.from('custos_eventos').select('*').order('data_inicio', { ascending: false }).order('id', { ascending: false });
+        if (error) throw error;
+        feiraCosts = (data || []).map(normalizeFeiraCost);
+        localStorage.setItem(FEIRA_COSTS_STORAGE_KEY, JSON.stringify(feiraCosts));
+        return;
+    } catch (e) {
+        console.warn('Custos de eventos: usando cache local (tabela ausente ou sem acesso).', e?.message || e);
+        loadFeiraCostsFromLocal();
+    }
+}
+
+function saveFeiraCosts() {
+    localStorage.setItem(FEIRA_COSTS_STORAGE_KEY, JSON.stringify(feiraCosts));
 }
 
 function normalizeOrder(row) {
@@ -979,6 +1024,7 @@ function initializeAppUI() {
     updateCashBalance();
     renderCustomers();
     renderCategoryFilters();
+    loadFeiraCosts();
     loadOrders().then(renderOrders);
     setupOrdersKanban();
 
@@ -5329,6 +5375,465 @@ function switchView(viewId) {
     }
 }
 
+// ===================================================================================
+// DASHBOARD DRE (separado do dashboard original)
+// ===================================================================================
+
+function getDreMonthRange(month, year) {
+    const m = parseInt(month);
+    const y = parseInt(year);
+    const startDate = new Date(y, m, 1, 0, 0, 0, 0);
+    const endDate = new Date(y, m + 1, 0, 23, 59, 59, 999);
+    return { startDate, endDate };
+}
+
+function getDreSelectedRange() {
+    const monthSel = document.getElementById('dre-month-select');
+    const yearSel = document.getElementById('dre-year-select');
+    const fromInput = document.getElementById('dre-date-from');
+    const toInput = document.getElementById('dre-date-to');
+    const feiraFilter = document.getElementById('dre-feira-filter');
+    const clienteFilter = document.getElementById('dre-cliente-filter');
+    const now = new Date();
+    const month = monthSel && monthSel.value !== '' ? parseInt(monthSel.value) : now.getMonth();
+    const year = yearSel && yearSel.value !== '' ? parseInt(yearSel.value) : now.getFullYear();
+
+    let startDate;
+    let endDate;
+    const fromVal = fromInput?.value || '';
+    const toVal = toInput?.value || '';
+    if (fromVal && toVal) {
+        startDate = new Date(fromVal + 'T00:00:00');
+        endDate = new Date(toVal + 'T23:59:59');
+    } else {
+        const range = getDreMonthRange(month, year);
+        startDate = range.startDate;
+        endDate = range.endDate;
+    }
+    return {
+        month, year, startDate, endDate,
+        feiraFilter: feiraFilter?.value || '',
+        clienteFilter: clienteFilter?.value || '',
+        customRange: Boolean(fromVal && toVal)
+    };
+}
+
+function populateDrePeriodSelectors() {
+    const monthSel = document.getElementById('dre-month-select');
+    const yearSel = document.getElementById('dre-year-select');
+    if (!monthSel || !yearSel) return;
+
+    const now = new Date();
+    const currentMonth = now.getMonth();
+    const currentYear = now.getFullYear();
+    const prevMonth = monthSel.value;
+    const prevYear = yearSel.value;
+
+    const monthNames = ['Janeiro','Fevereiro','Mar?o','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+    monthSel.innerHTML = monthNames.map((n, i) => `<option value="${i}">${n}</option>`).join('');
+
+    const years = new Set([currentYear, currentYear - 1, currentYear + 1]);
+    transactions.forEach(t => { if (t && t.date) years.add(new Date(t.date).getFullYear()); });
+    serviceTransactions.forEach(t => { if (t && t.date) years.add(new Date(t.date).getFullYear()); });
+    productTransactions.forEach(t => { if (t && t.date) years.add(new Date(t.date).getFullYear()); });
+    feiraCosts.forEach(f => {
+        const r = getFeiraDateRange(f);
+        if (r) { years.add(r.start.getFullYear()); years.add(r.end.getFullYear()); }
+    });
+
+    const sortedYears = Array.from(years).filter(y => isFinite(y)).sort((a,b) => b-a);
+    yearSel.innerHTML = sortedYears.map(y => `<option value="${y}">${y}</option>`).join('');
+
+    monthSel.value = prevMonth !== '' && prevMonth != null ? prevMonth : String(currentMonth);
+    yearSel.value = prevYear !== '' && prevYear != null ? prevYear : String(sortedYears.includes(currentYear) ? currentYear : sortedYears[0]);
+}
+
+function getFeiraCostTotal(entry) {
+    return (parseFloat(entry.pagamento) || 0)
+        + (parseFloat(entry.alimentacao) || 0)
+        + (parseFloat(entry.deslocamento) || 0)
+        + (parseFloat(entry.outros) || 0);
+}
+
+function getFeiraDateRange(entry) {
+    const startStr = entry?.date || entry?.dataInicio || entry?.data_inicio || '';
+    const endStr = entry?.endDate || entry?.dataFim || entry?.data_fim || startStr;
+    const start = startStr ? new Date(startStr + 'T00:00:00') : null;
+    const end = endStr ? new Date(endStr + 'T23:59:59') : null;
+    if (!start || isNaN(start.getTime())) return null;
+    const safeEnd = end && !isNaN(end.getTime()) ? end : new Date(startStr + 'T23:59:59');
+    return { start, end: safeEnd < start ? new Date(startStr + 'T23:59:59') : safeEnd };
+}
+
+function formatFeiraDateLabel(entry) {
+    const range = getFeiraDateRange(entry);
+    if (!range) return '-';
+    const s = range.start.toLocaleDateString('pt-BR');
+    const e = range.end.toLocaleDateString('pt-BR');
+    return s === e ? s : `${s} a ${e}`;
+}
+
+function getFeiraCostsInRange(startDate, endDate) {
+    const start = new Date(startDate); start.setHours(0,0,0,0);
+    const end = new Date(endDate); end.setHours(23,59,59,999);
+    return (feiraCosts || []).filter(f => {
+        const range = getFeiraDateRange(f);
+        if (!range) return false;
+        return range.start <= end && range.end >= start; // overlap
+    }).sort((a,b) => {
+        const ra = getFeiraDateRange(a); const rb = getFeiraDateRange(b);
+        const da = ra ? ra.start.getTime() : 0;
+        const db = rb ? rb.start.getTime() : 0;
+        return da - db || (a.id||0)-(b.id||0);
+    });
+}
+
+function renderDREFeiraList(rangeStart, rangeEnd, feiraFilter = '') {
+    const tbody = document.getElementById('dre-feiras-list');
+    if (!tbody) return;
+    let items = getFeiraCostsInRange(rangeStart, rangeEnd);
+    if (feiraFilter) items = items.filter(f => String(f.nome || '').trim().toLowerCase() === String(feiraFilter).trim().toLowerCase());
+    if (items.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="10" class="p-3 text-center text-gray-500">Nenhum custo de evento lan?ado no per?odo/filtro.</td></tr>';
+        return;
+    }
+    tbody.innerHTML = items.map(f => {
+        const total = getFeiraCostTotal(f);
+        const range = getFeiraDateRange(f);
+        const inicio = range ? range.start.toLocaleDateString('pt-BR') : '-';
+        const fim = range ? range.end.toLocaleDateString('pt-BR') : '-';
+        const nome = String(f.nome || '').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+        const outrosDesc = String(f.outrosDescricao || f.outros_descricao || '').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+        return `<tr class="border-b hover:bg-[var(--bg-primary)]">
+            <td class="p-2">${inicio}</td>
+            <td class="p-2">${fim}</td>
+            <td class="p-2 font-medium">${nome}</td>
+            <td class="p-2 text-right">${formatCurrency(f.pagamento || 0)}</td>
+            <td class="p-2 text-right">${formatCurrency(f.alimentacao || 0)}</td>
+            <td class="p-2 text-right">${formatCurrency(f.deslocamento || 0)}</td>
+            <td class="p-2 text-right">${formatCurrency(f.outros || 0)}</td>
+            <td class="p-2 text-xs text-[var(--text-secondary)]">${outrosDesc || '-'}</td>
+            <td class="p-2 text-right font-semibold text-amber-700">${formatCurrency(total)}</td>
+            <td class="p-2 text-center"><button data-id="${f.id}" class="delete-feira-cost-btn text-red-500 hover:text-red-700 p-1" title="Excluir"><i class="fas fa-trash"></i></button></td>
+        </tr>`;
+    }).join('');
+}
+
+function populateDreFeiraFilterOptions(selectedValue = '') {
+    const sel = document.getElementById('dre-feira-filter');
+    if (!sel) return;
+    const current = selectedValue || sel.value || '';
+    const names = Array.from(new Set((feiraCosts || [])
+        .map(f => String(f.nome || '').trim())
+        .filter(Boolean)))
+        .sort((a,b) => a.localeCompare(b, 'pt-BR'));
+    sel.innerHTML = '<option value="">Todos</option>' + names.map(n => `<option value="${n.replace(/"/g,'&quot;')}">${n.replace(/</g,'&lt;').replace(/>/g,'&gt;')}</option>`).join('');
+    if (current && names.includes(current)) sel.value = current;
+}
+
+function populateDreClienteFilterOptions(selectedValue = '') {
+    const sel = document.getElementById('dre-cliente-filter');
+    if (!sel) return;
+    const current = selectedValue || sel.value || '';
+    const sorted = [...customers].sort((a,b) => String(a.name||'').localeCompare(String(b.name||''), 'pt-BR'));
+    sel.innerHTML = '<option value="">Todos</option>' + sorted.map(c => {
+        const name = String(c.name || `Cliente ${c.id}`).replace(/</g,'&lt;').replace(/>/g,'&gt;');
+        return `<option value="${c.id}">${name}</option>`;
+    }).join('');
+    if (current && sorted.some(c => String(c.id) === String(current))) sel.value = String(current);
+}
+
+function getSelectedDreEvento() {
+    const feiraFilter = document.getElementById('dre-feira-filter')?.value || '';
+    if (!feiraFilter) return null;
+    return (feiraCosts || []).find(f => String(f.nome || '').trim().toLowerCase() === String(feiraFilter).trim().toLowerCase()) || null;
+}
+
+function applyDreEventoDateRange() {
+    const ev = getSelectedDreEvento();
+    if (!ev) return;
+    const range = getFeiraDateRange(ev);
+    if (!range) return;
+    const from = document.getElementById('dre-date-from');
+    const to = document.getElementById('dre-date-to');
+    if (from) from.value = range.start.toISOString().slice(0,10);
+    if (to) to.value = range.end.toISOString().slice(0,10);
+}
+
+async function openDREDashboardModal() {
+    await loadFeiraCosts();
+    populateDrePeriodSelectors();
+    populateDreFeiraFilterOptions();
+    populateDreClienteFilterOptions();
+    const dateInput = document.getElementById('dre-feira-data');
+    if (dateInput && !dateInput.value) dateInput.value = new Date().toISOString().slice(0,10);
+    const endDateInput = document.getElementById('dre-feira-data-fim');
+    if (endDateInput && !endDateInput.value) endDateInput.value = dateInput ? dateInput.value : '';
+    renderDREDashboard();
+    openModal('modal-dre-dashboard');
+}
+
+async function handleAddFeiraCost(e) {
+    e.preventDefault();
+    const date = document.getElementById('dre-feira-data')?.value;
+    const endDate = document.getElementById('dre-feira-data-fim')?.value || date;
+    const nome = (document.getElementById('dre-feira-nome')?.value || '').trim();
+    const pagamento = parseFloat(document.getElementById('dre-feira-pagamento')?.value) || 0;
+    const alimentacao = parseFloat(document.getElementById('dre-feira-alimentacao')?.value) || 0;
+    const deslocamento = parseFloat(document.getElementById('dre-feira-deslocamento')?.value) || 0;
+    const outros = parseFloat(document.getElementById('dre-feira-outros')?.value) || 0;
+    const outrosDescricao = (document.getElementById('dre-feira-outros-descricao')?.value || '').trim();
+    if (!date || !nome) { showToast('Informe data inicial e nome do evento.', 'error'); return; }
+    if (endDate && endDate < date) { showToast('Data fim n?o pode ser menor que a data in?cio.', 'error'); return; }
+    if ([pagamento, alimentacao, deslocamento, outros].some(v => v < 0)) { showToast('Valores inv?lidos.', 'error'); return; }
+    if ((pagamento + alimentacao + deslocamento + outros) <= 0) { showToast('Informe ao menos um custo do evento.', 'error'); return; }
+
+    const payload = {
+        data_inicio: date,
+        data_fim: endDate,
+        nome,
+        custo_evento: pagamento,
+        custo_alimentacao: alimentacao,
+        custo_deslocamento: deslocamento,
+        custo_outros: outros,
+        outros_descricao: outrosDescricao
+    };
+
+    toggleLoading(true);
+    try {
+        const { data, error } = await supabaseClient.from('custos_eventos').insert([payload]).select('*').single();
+        if (error) throw error;
+        const saved = normalizeFeiraCost(data || { ...payload, id: Date.now() });
+        feiraCosts.unshift(saved);
+        saveFeiraCosts();
+        const form = document.getElementById('dre-feira-form');
+        if (form) {
+            form.reset();
+            const di = document.getElementById('dre-feira-data');
+            if (di) di.value = date;
+            const df = document.getElementById('dre-feira-data-fim');
+            if (df) df.value = endDate;
+        }
+        showToast('Custo de evento salvo no banco!', 'success');
+        renderDREDashboard();
+    } catch (err) {
+        console.error('Erro ao salvar custo de evento:', err);
+        showToast('Erro ao salvar no banco. Verifique se a tabela custos_eventos existe.', 'error');
+    } finally {
+        toggleLoading(false);
+    }
+}
+
+async function deleteFeiraCost(id) {
+    if (!confirm('Excluir este custo de evento?')) return;
+    toggleLoading(true);
+    try {
+        const { error } = await supabaseClient.from('custos_eventos').delete().eq('id', id);
+        if (error) throw error;
+        feiraCosts = (feiraCosts || []).filter(f => String(f.id) !== String(id));
+        saveFeiraCosts();
+        renderDREDashboard();
+        showToast('Custo de evento exclu?do.', 'success');
+    } catch (err) {
+        console.error('Erro ao excluir custo de evento:', err);
+        showToast('Erro ao excluir no banco.', 'error');
+    } finally {
+        toggleLoading(false);
+    }
+}
+
+function renderDREDashboard() {
+    populateDreFeiraFilterOptions(document.getElementById('dre-feira-filter')?.value || '');
+    populateDreClienteFilterOptions(document.getElementById('dre-cliente-filter')?.value || '');
+    const { month, year, startDate, endDate, feiraFilter, clienteFilter, customRange } = getDreSelectedRange();
+    const monthNames = ['Janeiro','Fevereiro','Mar?o','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+    const periodLabel = document.getElementById('dre-period-label');
+    if (periodLabel) {
+        const base = customRange
+            ? `${startDate.toLocaleDateString('pt-BR')} a ${endDate.toLocaleDateString('pt-BR')}`
+            : `${monthNames[month]}/${year}`;
+        const clienteNome = clienteFilter ? (customers.find(c => String(c.id) === String(clienteFilter))?.name || 'Cliente') : '';
+        periodLabel.textContent = [base, feiraFilter || null, clienteNome || null].filter(Boolean).join(' ? ');
+    }
+
+    const inRange = (dateValue) => {
+        const d = new Date(dateValue);
+        return d >= startDate && d <= endDate;
+    };
+
+    let sales = transactions.filter(t => t && t.type === 'venda' && !t.reversed && inRange(t.date));
+    if (clienteFilter) sales = sales.filter(t => String(t.customerId || '') === String(clienteFilter));
+    const servicesInRange = clienteFilter ? [] : serviceTransactions.filter(st => st && inRange(st.date));
+    const resaleSalesInRange = clienteFilter ? [] : productTransactions.filter(pt => pt && pt.tipo === 'venda' && inRange(pt.date));
+    let feiraInRange = getFeiraCostsInRange(startDate, endDate);
+    if (feiraFilter) {
+        feiraInRange = feiraInRange.filter(f => String(f.nome || '').trim().toLowerCase() === String(feiraFilter).trim().toLowerCase());
+    }
+
+    const saleEffectiveAmount = (sale) => {
+        const recebimentos = transactions.filter(t => t.type === 'recebimento' && t.description && t.description.includes(`#${sale.id}`));
+        const totalRecebido = recebimentos.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
+        return (parseFloat(sale.amount) || 0) + totalRecebido;
+    };
+    const receitaPdv = sales.reduce((s, t) => s + saleEffectiveAmount(t), 0);
+    const receitaServicos = servicesInRange.reduce((s, st) => s + (parseFloat(st.received) || 0), 0);
+    const receitaRevenda = resaleSalesInRange.reduce((s, pt) => s + (parseFloat(pt.valor) || 0), 0);
+    const receitaBruta = receitaPdv + receitaServicos + receitaRevenda;
+
+    const custoProdutosVendidos = sales.reduce((s, t) => s + (parseFloat(t.cost) || 0), 0);
+    const custoServicos = servicesInRange.reduce((s, st) => s + getServiceCostTotal(st), 0);
+    const custoRevenda = resaleSalesInRange.reduce((s, pt) => s + ((parseFloat(pt.valor) || 0) - (parseFloat(pt.lucro) || 0)), 0);
+    const despesaFeirasPagamento = feiraInRange.reduce((s, f) => s + (parseFloat(f.pagamento) || 0), 0);
+    const despesaFeirasAlimentacao = feiraInRange.reduce((s, f) => s + (parseFloat(f.alimentacao) || 0), 0);
+    const despesaFeirasDeslocamento = feiraInRange.reduce((s, f) => s + (parseFloat(f.deslocamento) || 0), 0);
+    const despesaFeirasOutros = feiraInRange.reduce((s, f) => s + (parseFloat(f.outros) || 0), 0);
+    const despesaFeirasTotal = despesaFeirasPagamento + despesaFeirasAlimentacao + despesaFeirasDeslocamento + despesaFeirasOutros;
+
+    const custosTotais = custoProdutosVendidos + custoServicos + custoRevenda + despesaFeirasTotal;
+    const lucroLiquido = receitaBruta - custosTotais;
+    const margem = receitaBruta > 0 ? (lucroLiquido / receitaBruta) * 100 : 0;
+
+    const setText = (id, value) => { const el = document.getElementById(id); if (el) el.textContent = value; };
+    setText('dre-receita-bruta', formatCurrency(receitaBruta));
+    setText('dre-receita-detalhe', clienteFilter
+        ? `PDV ${formatCurrency(receitaPdv)} (filtro por cliente; servi?os/revenda sem v?nculo de cliente ocultos)`
+        : `PDV ${formatCurrency(receitaPdv)} ? Servi?os ${formatCurrency(receitaServicos)} ? Revenda ${formatCurrency(receitaRevenda)}`);
+    setText('dre-custos-totais', formatCurrency(custosTotais));
+    setText('dre-custos-detalhe', clienteFilter
+        ? `Produtos ${formatCurrency(custoProdutosVendidos)} ? Eventos ${formatCurrency(despesaFeirasTotal)} ? Servi?os/Revenda ocultos no filtro por cliente`
+        : `Produtos ${formatCurrency(custoProdutosVendidos)} ? Servi?os ${formatCurrency(custoServicos)} ? Revenda ${formatCurrency(custoRevenda)} ? Eventos ${formatCurrency(despesaFeirasTotal)}`);
+    const lucroEl = document.getElementById('dre-lucro-liquido');
+    if (lucroEl) {
+        lucroEl.textContent = formatCurrency(lucroLiquido);
+        lucroEl.className = `text-2xl font-bold ${lucroLiquido >= 0 ? 'text-green-600' : 'text-red-600'}`;
+    }
+    setText('dre-margem-liquida', `Margem: ${margem.toFixed(1)}%`);
+    setText('dre-feiras-total', formatCurrency(despesaFeirasTotal));
+    setText('dre-feiras-detalhe', `Evento ${formatCurrency(despesaFeirasPagamento)} ? Alimenta??o ${formatCurrency(despesaFeirasAlimentacao)} ? Deslocamento ${formatCurrency(despesaFeirasDeslocamento)} ? Outros ${formatCurrency(despesaFeirasOutros)}`);
+    setText('dre-feiras-total-inline', formatCurrency(despesaFeirasTotal));
+
+    const rows = [
+        ['Receita Bruta (PDV + Servi?os + Revenda)', receitaBruta, 'text-blue-700 font-semibold'],
+        ['(-) Custo dos produtos vendidos (PDV)', -custoProdutosVendidos, 'text-red-600'],
+        ['(-) Custos de servi?os realizados', -custoServicos, 'text-red-600'],
+        ['(-) Custo das vendas de revenda', -custoRevenda, 'text-red-600'],
+        ['(-) Despesas de eventos (custo do evento)', -despesaFeirasPagamento, 'text-red-600'],
+        ['(-) Despesas de eventos (alimenta??o)', -despesaFeirasAlimentacao, 'text-red-600'],
+        ['(-) Despesas de eventos (deslocamento)', -despesaFeirasDeslocamento, 'text-red-600'],
+        ['(-) Despesas de eventos (outros)', -despesaFeirasOutros, 'text-red-600'],
+        ['(=) Resultado L?quido', lucroLiquido, lucroLiquido >= 0 ? 'text-green-700 font-bold' : 'text-red-700 font-bold']
+    ];
+    const tbody = document.getElementById('dre-table-body');
+    if (tbody) {
+        tbody.innerHTML = rows.map(([label, val, cls]) => `
+            <tr class="border-b border-[var(--border-color)]">
+                <td class="py-2 pr-2">${label}</td>
+                <td class="py-2 text-right ${cls}">${formatCurrency(val)}</td>
+            </tr>`).join('');
+    }
+
+    renderDREFeiraList(startDate, endDate, feiraFilter);
+    renderDREClienteComparativo(sales);
+    renderDRECostChart({
+        'Produtos PDV': custoProdutosVendidos,
+        'Servi?os': custoServicos,
+        'Revenda': custoRevenda,
+        'Evento - Custo': despesaFeirasPagamento,
+        'Evento - Alimenta??o': despesaFeirasAlimentacao,
+        'Evento - Deslocamento': despesaFeirasDeslocamento,
+        'Evento - Outros': despesaFeirasOutros
+    });
+}
+
+function renderDREClienteComparativo(sales) {
+    const tbody = document.getElementById('dre-client-compare-body');
+    const note = document.getElementById('dre-client-compare-note');
+    if (!tbody) return;
+
+    const saleEffectiveAmount = (sale) => {
+        const recebimentos = transactions.filter(t => t.type === 'recebimento' && t.description && t.description.includes(`#${sale.id}`));
+        const totalRecebido = recebimentos.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
+        return (parseFloat(sale.amount) || 0) + totalRecebido;
+    };
+
+    const map = new Map();
+    sales.forEach(sale => {
+        const id = sale.customerId != null && String(sale.customerId) !== '' ? String(sale.customerId) : 'sem-cliente';
+        const nome = id === 'sem-cliente'
+            ? 'Sem cliente / n?o identificado'
+            : (customers.find(c => String(c.id) === id)?.name || `Cliente ${id}`);
+        const cur = map.get(id) || { nome, faturamento: 0, custo: 0 };
+        cur.faturamento += saleEffectiveAmount(sale);
+        cur.custo += (parseFloat(sale.cost) || 0);
+        map.set(id, cur);
+    });
+
+    const rows = Array.from(map.values()).map(r => {
+        const lucro = r.faturamento - r.custo;
+        const margem = r.faturamento > 0 ? (lucro / r.faturamento) * 100 : 0;
+        return { ...r, lucro, margem };
+    }).sort((a,b) => b.faturamento - a.faturamento);
+
+    if (note) {
+        const totalFat = rows.reduce((s,r)=>s+r.faturamento,0);
+        const totalCusto = rows.reduce((s,r)=>s+r.custo,0);
+        const totalLucro = totalFat - totalCusto;
+        note.textContent = rows.length ? `Total: Fat. ${formatCurrency(totalFat)} | Custo ${formatCurrency(totalCusto)} | Lucro ${formatCurrency(totalLucro)}` : '';
+    }
+
+    if (rows.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" class="p-3 text-center text-gray-500">Sem dados no per?odo.</td></tr>';
+        return;
+    }
+
+    tbody.innerHTML = rows.map(r => `
+        <tr class="border-b border-[var(--border-color)]">
+            <td class="p-2">${String(r.nome).replace(/</g,'&lt;').replace(/>/g,'&gt;')}</td>
+            <td class="p-2 text-right text-blue-700 font-medium">${formatCurrency(r.faturamento)}</td>
+            <td class="p-2 text-right text-red-600">${formatCurrency(r.custo)}</td>
+            <td class="p-2 text-right ${r.lucro >= 0 ? 'text-green-700' : 'text-red-700'} font-semibold">${formatCurrency(r.lucro)}</td>
+            <td class="p-2 text-right">${r.margem.toFixed(1)}%</td>
+        </tr>`).join('');
+}
+
+function renderDRECostChart(costMap) {
+    const canvas = document.getElementById('dre-cost-chart');
+    if (!canvas || typeof Chart === 'undefined') return;
+    if (dreCostChart) { dreCostChart.destroy(); dreCostChart = null; }
+
+    const labels = Object.keys(costMap);
+    const values = Object.values(costMap).map(v => Number(v) || 0);
+    const total = values.reduce((s, v) => s + v, 0);
+    const colors = ['#ef4444', '#f97316', '#eab308', '#8b5cf6', '#14b8a6', '#06b6d4', '#a855f7'];
+    const ctx = canvas.getContext('2d');
+
+    if (total <= 0) {
+        dreCostChart = new Chart(ctx, {
+            type: 'doughnut',
+            data: { labels: ['Sem custos no per?odo'], datasets: [{ data: [1], backgroundColor: ['#e5e7eb'], borderWidth: 0 }] },
+            options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' }, tooltip: { enabled: false } } }
+        });
+        return;
+    }
+
+    dreCostChart = new Chart(ctx, {
+        type: 'doughnut',
+        data: { labels, datasets: [{ data: values, backgroundColor: colors.slice(0, labels.length), borderWidth: 2, borderColor: '#fff' }] },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { position: 'bottom' },
+                tooltip: { callbacks: { label: (c) => `${c.label}: ${formatCurrency(c.parsed)}` } }
+            }
+        }
+    });
+}
+
+// ===================================================================================
+// DASHBOARD - Gr\u01edficos e m\u01f8tricas
+// ===================================================================================
+
 function renderDashboard() {
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
@@ -7118,6 +7623,34 @@ safeAddListener('produto-form', 'submit', function(e) {
         renderProducts(e.target.value, activeCategory ? activeCategory.dataset.categoryId : 'all');
     });
     safeAddListener('open-settings-modal-btn', 'click', () => openModal('modal-settings'));
+    safeAddListener('open-dre-dashboard-btn', 'click', openDREDashboardModal);
+    safeAddListener('dre-apply-btn', 'click', renderDREDashboard);
+    safeAddListener('dre-month-select', 'change', renderDREDashboard);
+    safeAddListener('dre-year-select', 'change', renderDREDashboard);
+    safeAddListener('dre-date-from', 'change', renderDREDashboard);
+    safeAddListener('dre-date-to', 'change', renderDREDashboard);
+    safeAddListener('dre-feira-filter', 'change', () => {
+        applyDreEventoDateRange();
+        renderDREDashboard();
+    });
+    safeAddListener('dre-cliente-filter', 'change', renderDREDashboard);
+    safeAddListener('dre-clear-filters-btn', 'click', () => {
+        const from = document.getElementById('dre-date-from');
+        const to = document.getElementById('dre-date-to');
+        const feira = document.getElementById('dre-feira-filter');
+        const cliente = document.getElementById('dre-cliente-filter');
+        if (from) from.value = '';
+        if (to) to.value = '';
+        if (feira) feira.value = '';
+        if (cliente) cliente.value = '';
+        renderDREDashboard();
+    });
+    safeAddListener('dre-feira-form', 'submit', handleAddFeiraCost);
+    safeAddListener('dre-feiras-list', 'click', (e) => {
+        const btn = e.target.closest('.delete-feira-cost-btn');
+        if (!btn) return;
+        deleteFeiraCost(Number(btn.dataset.id));
+    });
     safeAddListener('kpi-card-unpaid', 'click', () => openModal('modal-contas-receber'));
     safeAddListener('search-edit-product', 'input', function(e) { renderProductEditList(e.target.value); });
 

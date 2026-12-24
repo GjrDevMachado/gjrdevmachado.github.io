@@ -156,9 +156,14 @@
             </header>
 
             <div id="dashboard-view" class="">
-                <header class="mb-4">
-                    <h1 class="text-2xl font-bold">Dashboard</h1>
-                    <p class="text-[var(--text-secondary)] text-sm">Resumo do seu negócio em tempo real.</p>
+                <header class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div>
+                        <h1 class="text-2xl font-bold">Dashboard</h1>
+                        <p class="text-[var(--text-secondary)] text-sm">Resumo do seu neg��cio em tempo real.</p>
+                    </div>
+                    <button id="open-dre-dashboard-btn" class="self-start sm:self-auto bg-emerald-600 text-white px-4 py-2 rounded-lg shadow hover:bg-emerald-700 transition flex items-center gap-2 text-sm font-semibold">
+                        <i class="fas fa-chart-pie"></i> Dashboard DRE
+                    </button>
                 </header>
 
                 <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
@@ -859,6 +864,190 @@
             </div>
 
         </main>
+    </div>
+
+    <div id="modal-dre-dashboard" class="fixed inset-0 hidden items-center justify-center modal-backdrop">
+        <div class="modal w-[96%] max-w-7xl h-[92vh] flex flex-col rounded-lg shadow-xl p-4 sm:p-6 bg-[var(--bg-primary)]">
+            <div class="flex justify-between items-start border-b pb-3 mb-4 gap-4 flex-shrink-0">
+                <div>
+                    <h3 class="text-xl sm:text-2xl font-bold">Dashboard DRE</h3>
+                    <p class="text-sm text-[var(--text-secondary)]">Visão gerencial com custos, despesas e resultado (não altera o dashboard original).</p>
+                </div>
+                <button class="close-modal-btn text-2xl">&times;</button>
+            </div>
+            <div class="flex-grow overflow-y-auto pr-1 space-y-4">
+                                <div class="flex flex-wrap items-end gap-2 p-3 bg-[var(--bg-tertiary)] rounded-lg">
+                    <div>
+                        <label class="block text-xs font-medium mb-1">M?s</label>
+                        <select id="dre-month-select" class="border rounded-md p-2 bg-[var(--bg-secondary)] text-sm"></select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium mb-1">Ano</label>
+                        <select id="dre-year-select" class="border rounded-md p-2 bg-[var(--bg-secondary)] text-sm"></select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium mb-1">De</label>
+                        <input type="date" id="dre-date-from" class="border rounded-md p-2 bg-[var(--bg-secondary)] text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium mb-1">At?</label>
+                        <input type="date" id="dre-date-to" class="border rounded-md p-2 bg-[var(--bg-secondary)] text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium mb-1">Evento</label>
+                        <select id="dre-feira-filter" class="border rounded-md p-2 bg-[var(--bg-secondary)] text-sm min-w-[180px]">
+                            <option value="">Todos</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium mb-1">Cliente (comparativo)</label>
+                        <select id="dre-cliente-filter" class="border rounded-md p-2 bg-[var(--bg-secondary)] text-sm min-w-[180px]">
+                            <option value="">Todos</option>
+                        </select>
+                    </div>
+                    <button id="dre-apply-btn" class="bg-emerald-600 text-white px-4 py-2 rounded hover:bg-emerald-700 text-sm font-semibold"><i class="fas fa-sync-alt mr-1"></i>Atualizar</button>
+                    <button id="dre-clear-filters-btn" class="bg-gray-200 text-gray-800 px-4 py-2 rounded hover:bg-gray-300 text-sm font-semibold"><i class="fas fa-eraser mr-1"></i>Limpar</button>
+                    <p class="text-xs text-[var(--text-secondary)] ml-auto">Per?odo: <span id="dre-period-label" class="font-semibold"></span></p>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+                    <div class="p-4 rounded-lg bg-[var(--bg-tertiary)] border border-[var(--border-color)]">
+                        <p class="text-xs text-[var(--text-secondary)]">Receita Bruta</p>
+                        <p id="dre-receita-bruta" class="text-2xl font-bold text-blue-600">R$ 0,00</p>
+                        <p id="dre-receita-detalhe" class="text-[11px] text-[var(--text-secondary)] mt-1"></p>
+                    </div>
+                    <div class="p-4 rounded-lg bg-[var(--bg-tertiary)] border border-[var(--border-color)]">
+                        <p class="text-xs text-[var(--text-secondary)]">Custos Totais</p>
+                        <p id="dre-custos-totais" class="text-2xl font-bold text-red-600">R$ 0,00</p>
+                        <p id="dre-custos-detalhe" class="text-[11px] text-[var(--text-secondary)] mt-1"></p>
+                    </div>
+                    <div class="p-4 rounded-lg bg-[var(--bg-tertiary)] border border-[var(--border-color)]">
+                        <p class="text-xs text-[var(--text-secondary)]">Resultado Líquido</p>
+                        <p id="dre-lucro-liquido" class="text-2xl font-bold text-green-600">R$ 0,00</p>
+                        <p id="dre-margem-liquida" class="text-[11px] text-[var(--text-secondary)] mt-1">Margem: 0%</p>
+                    </div>
+                    <div class="p-4 rounded-lg bg-[var(--bg-tertiary)] border border-[var(--border-color)]">
+                        <p class="text-xs text-[var(--text-secondary)]">Despesas de Eventos</p>
+                        <p id="dre-feiras-total" class="text-2xl font-bold text-amber-600">R$ 0,00</p>
+                        <p id="dre-feiras-detalhe" class="text-[11px] text-[var(--text-secondary)] mt-1"></p>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 xl:grid-cols-3 gap-4">
+                    <div class="xl:col-span-2 bg-[var(--bg-tertiary)] p-4 rounded-lg border border-[var(--border-color)]">
+                        <h4 class="font-semibold mb-3">DRE do Per?odo</h4>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-sm">
+                                <tbody id="dre-table-body">
+                                    <tr><td class="py-2 text-gray-500">Sem dados.</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <div class="bg-[var(--bg-tertiary)] p-4 rounded-lg border border-[var(--border-color)]">
+                        <h4 class="font-semibold mb-3">Composi??o de Custos</h4>
+                        <div class="relative h-64 w-full">
+                            <canvas id="dre-cost-chart"></canvas>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="bg-[var(--bg-tertiary)] p-4 rounded-lg border border-[var(--border-color)]">
+                    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
+                        <div>
+                            <h4 class="font-semibold">Comparativo por Cliente (Faturamento x Custo x Lucro)</h4>
+                            <p class="text-xs text-[var(--text-secondary)]">Baseado nas vendas PDV no per?odo/data do evento. Servi?os/revenda sem cliente n?o entram por cliente.</p>
+                        </div>
+                        <div class="text-xs text-[var(--text-secondary)]" id="dre-client-compare-note"></div>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-sm min-w-[680px]">
+                            <thead>
+                                <tr class="border-b text-left">
+                                    <th class="p-2">Cliente</th>
+                                    <th class="p-2 text-right">Faturamento</th>
+                                    <th class="p-2 text-right">Custo</th>
+                                    <th class="p-2 text-right">Lucro</th>
+                                    <th class="p-2 text-right">Margem</th>
+                                </tr>
+                            </thead>
+                            <tbody id="dre-client-compare-body">
+                                <tr><td colspan="5" class="p-3 text-center text-gray-500">Sem dados no per?odo.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+
+                                <div class="bg-[var(--bg-tertiary)] p-4 rounded-lg border border-[var(--border-color)]">
+                    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
+                        <div>
+                            <h4 class="font-semibold">Custos de Eventos</h4>
+                            <p class="text-xs text-[var(--text-secondary)]">Lan?amentos salvos no banco de dados (Supabase) para an?lise de DRE.</p>
+                        </div>
+                        <div class="text-sm font-semibold">Total Eventos: <span id="dre-feiras-total-inline" class="text-amber-600">R$ 0,00</span></div>
+                    </div>
+                    <form id="dre-feira-form" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-8 gap-2 mb-3">
+                        <div>
+                            <label class="block text-[11px] text-[var(--text-secondary)] mb-1">Data in?cio</label>
+                            <input type="date" id="dre-feira-data" class="w-full border rounded p-2 bg-[var(--bg-secondary)] text-sm" required>
+                        </div>
+                        <div>
+                            <label class="block text-[11px] text-[var(--text-secondary)] mb-1">Data fim</label>
+                            <input type="date" id="dre-feira-data-fim" class="w-full border rounded p-2 bg-[var(--bg-secondary)] text-sm">
+                        </div>
+                        <div class="sm:col-span-2 lg:col-span-2">
+                            <label class="block text-[11px] text-[var(--text-secondary)] mb-1">Nome do evento</label>
+                            <input type="text" id="dre-feira-nome" placeholder="Nome do evento" class="w-full border rounded p-2 bg-[var(--bg-secondary)] text-sm" required>
+                        </div>
+                        <div>
+                            <label class="block text-[11px] text-[var(--text-secondary)] mb-1">Custo evento (R$)</label>
+                            <input type="number" id="dre-feira-pagamento" placeholder="0,00" step="0.01" min="0" class="w-full border rounded p-2 bg-[var(--bg-secondary)] text-sm">
+                        </div>
+                        <div>
+                            <label class="block text-[11px] text-[var(--text-secondary)] mb-1">Alimenta??o (R$)</label>
+                            <input type="number" id="dre-feira-alimentacao" placeholder="0,00" step="0.01" min="0" class="w-full border rounded p-2 bg-[var(--bg-secondary)] text-sm">
+                        </div>
+                        <div>
+                            <label class="block text-[11px] text-[var(--text-secondary)] mb-1">Deslocamento (R$)</label>
+                            <input type="number" id="dre-feira-deslocamento" placeholder="0,00" step="0.01" min="0" class="w-full border rounded p-2 bg-[var(--bg-secondary)] text-sm">
+                        </div>
+                        <div>
+                            <label class="block text-[11px] text-[var(--text-secondary)] mb-1">Outros (R$)</label>
+                            <input type="number" id="dre-feira-outros" placeholder="0,00" step="0.01" min="0" class="w-full border rounded p-2 bg-[var(--bg-secondary)] text-sm">
+                        </div>
+                        <div class="sm:col-span-2 lg:col-span-5">
+                            <label class="block text-[11px] text-[var(--text-secondary)] mb-1">Descri??o (outros)</label>
+                            <input type="text" id="dre-feira-outros-descricao" placeholder="Ex.: material, hospedagem, taxa..." class="w-full border rounded p-2 bg-[var(--bg-secondary)] text-sm">
+                        </div>
+                        <div class="sm:col-span-2 lg:col-span-3 flex justify-end items-end">
+                            <button type="submit" class="bg-amber-600 text-white px-4 py-2 rounded hover:bg-amber-700 text-sm font-semibold w-full sm:w-auto"><i class="fas fa-plus mr-1"></i>Adicionar custo de evento</button>
+                        </div>
+                    </form>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-sm min-w-[980px]">
+                            <thead>
+                                <tr class="border-b text-left">
+                                    <th class="p-2">Data in?cio</th>
+                                    <th class="p-2">Data fim</th>
+                                    <th class="p-2">Nome evento</th>
+                                    <th class="p-2 text-right">Custo evento</th>
+                                    <th class="p-2 text-right">Alimenta??o</th>
+                                    <th class="p-2 text-right">Deslocamento</th>
+                                    <th class="p-2 text-right">Outros</th>
+                                    <th class="p-2">Descri??o</th>
+                                    <th class="p-2 text-right">Total</th>
+                                    <th class="p-2 text-center">A??o</th>
+                                </tr>
+                            </thead>
+                            <tbody id="dre-feiras-list">
+                                <tr><td colspan="10" class="p-3 text-center text-gray-500">Nenhum custo de evento lan?ado no per?odo.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div></div>
+            </div>
+        </div>
     </div>
 
     <div id="modal-relatorios" class="fixed inset-0 hidden items-center justify-center modal-backdrop">

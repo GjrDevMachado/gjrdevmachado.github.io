@@ -9571,9 +9571,9 @@ function computeBudgetCosts(updatePrecoFinalInput = false) {
 
         custoMateriais = custoFilamento + custoMateriaisInsumos + custoFalhas + custoAcabamento + custoFixacaoTotal;
         if (baseModoCalc === 'impressao3d') {
-            custoMaquinas = custoROI;
+            custoMaquinas = 0;
             custoMO = 0;
-            custoFixo = custoFixoImpressao + custoMaquinasBase;
+            custoFixo = custoFixoImpressao + custoMaquinasBase + custoROI;
         } else {
             custoMaquinas = custoMaquinasBase + custoROI;
             custoMO = custoMOGrafica;

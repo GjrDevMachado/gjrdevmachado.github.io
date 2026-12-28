@@ -8270,21 +8270,21 @@ safeAddListener('produto-form', 'submit', function(e) {
     const overlay = document.getElementById('sidebar-overlay');
 
     const openSidebar = () => {
-        sidebar.classList.remove('-translate-x-full');
-        overlay.classList.remove('hidden');
+        if (sidebar) sidebar.classList.remove('-translate-x-full');
+        if (overlay) overlay.classList.remove('hidden');
     };
 
     const closeSidebar = () => {
-        sidebar.classList.add('-translate-x-full');
-        overlay.classList.add('hidden');
+        if (sidebar) sidebar.classList.add('-translate-x-full');
+        if (overlay) overlay.classList.add('hidden');
     };
 
     safeAddListener('hamburger-btn', 'click', openSidebar);
     safeAddListener('sidebar-overlay', 'click', closeSidebar);
 
-    sidebar.addEventListener('click', (e) => {
+    if (sidebar) sidebar.addEventListener('click', (e) => {
         if (e.target.closest('.sidebar-item')) {
-            if (!overlay.classList.contains('hidden')) {
+            if (overlay && !overlay.classList.contains('hidden')) {
                 closeSidebar();
             }
         }
@@ -9055,6 +9055,7 @@ function toggleOrcamentoMode() {
 }
 
 function initOrcamentoModule() {
+    addOrcamentoEventListeners();
     loadOrcamentoData();
     const clienteSelect = document.getElementById('orc-cliente');
     if (clienteSelect) {
@@ -9111,13 +9112,28 @@ function getBudgetMachineCostPerHour(mac) {
     return machineObj ? getMachineDepreciationPerHour(machineObj) : baseCost;
 }
 
+function getOrcamento3DDefaultPower() {
+    const powers = (typeof machines !== 'undefined' && Array.isArray(machines) ? machines : [])
+        .map(m => parseFloat(m.power) || 0)
+        .filter(p => p > 0);
+    if (powers.length > 0) {
+        return powers.reduce((s, p) => s + p, 0) / powers.length;
+    }
+    return 200;
+}
+
 function getOrcamento3DEnergyCost(tempoImpressaoMin) {
     const luzEl = document.getElementById('orc-preco-luz');
     const precoLuz = luzEl && luzEl.value !== '' ? (parseFloat(luzEl.value) || 0) : 0;
     const fallbackMin = typeof tempoImpressaoMin === 'number' ? tempoImpressaoMin : getTempoImpressaoMin();
+    const defaultPower = getOrcamento3DDefaultPower();
+    if (!currentBudgetMachines.length) {
+        return fallbackMin > 0 ? (defaultPower / 1000) * precoLuz * (fallbackMin / 60) : 0;
+    }
     return currentBudgetMachines.reduce((sum, m) => {
         const machineObj = findMachineForBudgetItem(m);
-        const power = machineObj ? (parseFloat(machineObj.power) || 0) : 0;
+        const rawPower = machineObj ? (parseFloat(machineObj.power) || 0) : 0;
+        const power = rawPower > 0 ? rawPower : defaultPower;
         const minRaw = parseFloat(m.timeMinutes) || 0;
         const min = minRaw > 0 ? minRaw : fallbackMin;
         return sum + (power / 1000) * precoLuz * (min / 60);
@@ -11309,7 +11325,10 @@ function printBudget() {
     setTimeout(() => window.print(), 500);
 }
 
+let orcEventListenersAttached = false;
 function addOrcamentoEventListeners() {
+    if (orcEventListenersAttached) return;
+    orcEventListenersAttached = true;
     const o = (id, event, handler) => {
         const el = document.getElementById(id);
         if (el) el.addEventListener(event, handler);

@@ -8357,10 +8357,7 @@ const ORC_CONFIG_KEYS = [
     'orc-quantidade', 'orc-tempo-gasto', 'orc-margem', 'orc-valor-hora',
     'orc-taxa-plataforma', 'orc-taxa-fixa',
     'orc-aluguel', 'orc-internet', 'orc-mei', 'orc-outros',
-    'orc-horas-dia', 'orc-dias-mes',
-    'orc-falhas', 'orc-acabamento', 'orc-fixacao',
-    'orc-roi-meses', 'orc-maquinas-ativas',
-    'orc-custo-fixo-3d', 'orc-preco-luz', 'orc-horas-dia-3d', 'orc-dias-mes-3d',
+    'orc-horas-dia', 'orc-dias-mes', 'orc-hora-maquina-impressoras',
     'orc-vl-margem-venda-direta', 'orc-vl-margem-consignacao', 'orc-vl-qtd-minima'
 ];
 
@@ -9112,34 +9109,6 @@ function getBudgetMachineCostPerHour(mac) {
     return machineObj ? getMachineDepreciationPerHour(machineObj) : baseCost;
 }
 
-function getOrcamento3DDefaultPower() {
-    const powers = (typeof machines !== 'undefined' && Array.isArray(machines) ? machines : [])
-        .map(m => parseFloat(m.power) || 0)
-        .filter(p => p > 0);
-    if (powers.length > 0) {
-        return powers.reduce((s, p) => s + p, 0) / powers.length;
-    }
-    return 200;
-}
-
-function getOrcamento3DEnergyCost(tempoImpressaoMin) {
-    const luzEl = document.getElementById('orc-preco-luz');
-    const precoLuz = luzEl && luzEl.value !== '' ? (parseFloat(luzEl.value) || 0) : 0;
-    const fallbackMin = typeof tempoImpressaoMin === 'number' ? tempoImpressaoMin : getTempoImpressaoMin();
-    const defaultPower = getOrcamento3DDefaultPower();
-    if (!currentBudgetMachines.length) {
-        return fallbackMin > 0 ? (defaultPower / 1000) * precoLuz * (fallbackMin / 60) : 0;
-    }
-    return currentBudgetMachines.reduce((sum, m) => {
-        const machineObj = findMachineForBudgetItem(m);
-        const rawPower = machineObj ? (parseFloat(machineObj.power) || 0) : 0;
-        const power = rawPower > 0 ? rawPower : defaultPower;
-        const minRaw = parseFloat(m.timeMinutes) || 0;
-        const min = minRaw > 0 ? minRaw : fallbackMin;
-        return sum + (power / 1000) * precoLuz * (min / 60);
-    }, 0);
-}
-
 async function addMachine(name, power, electricityPrice, machineValue, yearsOfUse, hoursPerDay, depreciation) {
     if (!name || !power || !machineValue) {
         showToast('Preencha os campos obrigatórios!', 'error');
@@ -9535,49 +9504,21 @@ function computeBudgetCosts(updatePrecoFinalInput = false) {
     const custoMOGrafica = (tempoGasto / 60) * valorHora;
     const custoFixoGrafica = custoFixoHora * (tempoGasto / 60);
 
-    let custoMateriais, custoMaquinas, custoMO, custoFixo, custoTotal, custoROI = 0;
+    let custoMateriais, custoMaquinas, custoMO, custoFixo, custoTotal;
 
     if (baseModoCalc === 'impressao3d' || baseModoCalc === 'misto') {
         const tempoImpressao = getTempoImpressaoMin();
-        const taxaFalhas = parseFloat(document.getElementById('orc-falhas').value) || 0;
-        const taxaAcabamento = parseFloat(document.getElementById('orc-acabamento').value) || 0;
-        const custoFixacao = parseFloat(document.getElementById('orc-fixacao').value) || 0;
-        const roiMeses = parseFloat(document.getElementById('orc-roi-meses').value) || 1;
-        const maquinasAtivas = parseFloat(document.getElementById('orc-maquinas-ativas').value) || 1;
-        const custoFixo3D = parseFloat(document.getElementById('orc-custo-fixo-3d').value) || 0;
-        const horasDia3d = parseFloat(document.getElementById('orc-horas-dia-3d').value) || 8;
-        const diasMes3d = parseFloat(document.getElementById('orc-dias-mes-3d').value) || 22;
-        const horasMes3dCalc = horasDia3d * diasMes3d;
+        const horaMaquinaImpressoras = parseFloat(document.getElementById('orc-hora-maquina-impressoras')?.value) || 0;
 
-        const custoFalhas = custoFilamento * (taxaFalhas / 100);
-        const custoAcabamento = custoFilamento * (taxaAcabamento / 100);
-        const custoFixacaoTotal = custoFixacao;
-
-        if (roiMeses > 0 && maquinasAtivas > 0) {
-            currentBudgetMachines.forEach(m => {
-                const machineObj = findMachineForBudgetItem(m);
-                if (machineObj && machineObj.machineValue) {
-                    const roiPorHora = machineObj.machineValue / (roiMeses * horasMes3dCalc / maquinasAtivas);
-                    const minRaw = parseFloat(m.timeMinutes) || 0;
-                    const minMaq = minRaw > 0 ? minRaw : tempoImpressao;
-                    custoROI += roiPorHora * (minMaq / 60);
-                }
-            });
-        }
-
-        const custoFixoHora3d = horasMes3dCalc > 0 ? custoFixo3D / horasMes3dCalc : 0;
-        const custoEnergia3d = getOrcamento3DEnergyCost(tempoImpressao);
-        const custoFixoImpressao = custoFixoHora3d * (tempoImpressao / 60) + custoEnergia3d;
-
-        custoMateriais = custoFilamento + custoMateriaisInsumos + custoFalhas + custoAcabamento + custoFixacaoTotal;
+        custoMateriais = custoFilamento + custoMateriaisInsumos;
         if (baseModoCalc === 'impressao3d') {
             custoMaquinas = 0;
             custoMO = 0;
-            custoFixo = custoFixoImpressao + custoMaquinasBase + custoROI;
+            custoFixo = horaMaquinaImpressoras * (tempoImpressao / 60);
         } else {
-            custoMaquinas = custoMaquinasBase + custoROI;
+            custoMaquinas = custoMaquinasBase;
             custoMO = custoMOGrafica;
-            custoFixo = custoFixoGrafica + custoFixoImpressao;
+            custoFixo = custoFixoGrafica;
         }
         custoTotal = custoMateriais + custoMaquinas + custoMO + custoFixo;
     } else {
@@ -9933,15 +9874,7 @@ async function saveBudget() {
         filamentoId: currentBudgetFilaments.length > 0 ? currentBudgetFilaments[0].filamentoId || currentBudgetFilaments[0].filamentId : 0,
         filamentos: JSON.parse(JSON.stringify(currentBudgetFilaments)),
         tempoImpressao: tempoImpressaoFinal,
-        falhas: parseFloat(document.getElementById('orc-falhas').value) || 0,
-        acabamento: parseFloat(document.getElementById('orc-acabamento').value) || 0,
-        fixacao: parseFloat(document.getElementById('orc-fixacao').value) || 0,
-        roiMeses: parseFloat(document.getElementById('orc-roi-meses').value) || 12,
-        maquinasAtivas: parseFloat(document.getElementById('orc-maquinas-ativas').value) || 1,
-        custoFixo3D: parseFloat(document.getElementById('orc-custo-fixo-3d').value) || 0,
-        precoLuz: parseFloat(document.getElementById('orc-preco-luz').value) || 0,
-        horasDia3d: parseFloat(document.getElementById('orc-horas-dia-3d').value) || 8,
-        diasMes3d: parseFloat(document.getElementById('orc-dias-mes-3d').value) || 22,
+        horaMaquinaImpressoras: parseFloat(document.getElementById('orc-hora-maquina-impressoras')?.value) || 0,
         materials: JSON.parse(JSON.stringify(currentBudgetMaterials)),
         machines: currentBudgetMachines.map(m => ({ ...m, costPerHour: getBudgetMachineCostPerHour(m) })),
         custoMateriais, custoMaquinas, custoMO, custoFixo, custoTotal,
@@ -10211,15 +10144,7 @@ function getFormState() {
         JSON.stringify(currentBudgetMaterials),
         JSON.stringify(currentBudgetMachines),
         JSON.stringify(currentBudgetFilaments),
-        document.getElementById('orc-falhas')?.value || '',
-        document.getElementById('orc-acabamento')?.value || '',
-        document.getElementById('orc-fixacao')?.value || '',
-        document.getElementById('orc-roi-meses')?.value || '',
-        document.getElementById('orc-maquinas-ativas')?.value || '',
-        document.getElementById('orc-custo-fixo-3d')?.value || '',
-        document.getElementById('orc-preco-luz')?.value || '',
-        document.getElementById('orc-horas-dia-3d')?.value || '',
-        document.getElementById('orc-dias-mes-3d')?.value || '',
+        document.getElementById('orc-hora-maquina-impressoras')?.value || '',
         document.getElementById('orc-kit-check')?.checked || false,
         JSON.stringify(getCanalVendaFormData()),
     ];
@@ -10276,15 +10201,7 @@ async function autoSaveDraft() {
         filamentoId: currentBudgetFilaments.length > 0 ? currentBudgetFilaments[0].filamentoId || currentBudgetFilaments[0].filamentId : 0,
         filamentos: JSON.parse(JSON.stringify(currentBudgetFilaments)),
         tempoImpressao: getTempoImpressaoMin(),
-        falhas: parseFloat(document.getElementById('orc-falhas').value) || 0,
-        acabamento: parseFloat(document.getElementById('orc-acabamento').value) || 0,
-        fixacao: parseFloat(document.getElementById('orc-fixacao').value) || 0,
-        roiMeses: parseFloat(document.getElementById('orc-roi-meses').value) || 12,
-        maquinasAtivas: parseFloat(document.getElementById('orc-maquinas-ativas').value) || 1,
-        custoFixo3D: parseFloat(document.getElementById('orc-custo-fixo-3d').value) || 0,
-        precoLuz: parseFloat(document.getElementById('orc-preco-luz').value) || 0,
-        horasDia3d: parseFloat(document.getElementById('orc-horas-dia-3d').value) || 8,
-        diasMes3d: parseFloat(document.getElementById('orc-dias-mes-3d').value) || 22,
+        horaMaquinaImpressoras: parseFloat(document.getElementById('orc-hora-maquina-impressoras')?.value) || 0,
         materials: JSON.parse(JSON.stringify(currentBudgetMaterials)),
         machines: JSON.parse(JSON.stringify(currentBudgetMachines)),
         custoMateriais: 0, custoMaquinas: 0, custoMO: 0, custoFixo: 0,
@@ -10464,15 +10381,7 @@ function loadBudget(id) {
     document.getElementById('orc-dias-mes').value = budget.diasMes;
     const savedMode = budget.modoCalculo === 'geral' ? 'grafica' : (budget.modoCalculo || 'grafica');
     document.getElementById('orc-modo-calculo').value = savedMode;
-    document.getElementById('orc-falhas').value = budget.falhas || 10;
-    document.getElementById('orc-acabamento').value = budget.acabamento || 10;
-    document.getElementById('orc-fixacao').value = budget.fixacao || 0.10;
-    document.getElementById('orc-roi-meses').value = budget.roiMeses || 12;
-    document.getElementById('orc-maquinas-ativas').value = budget.maquinasAtivas || 1;
-    if (budget.custoFixo3D !== undefined) document.getElementById('orc-custo-fixo-3d').value = budget.custoFixo3D;
-    if (budget.precoLuz !== undefined) document.getElementById('orc-preco-luz').value = budget.precoLuz;
-    if (budget.horasDia3d !== undefined) document.getElementById('orc-horas-dia-3d').value = budget.horasDia3d;
-    if (budget.diasMes3d !== undefined) document.getElementById('orc-dias-mes-3d').value = budget.diasMes3d;
+    if (budget.horaMaquinaImpressoras !== undefined) document.getElementById('orc-hora-maquina-impressoras').value = budget.horaMaquinaImpressoras;
     currentBudgetMaterials = budget.materials ? JSON.parse(JSON.stringify(budget.materials)) : [];
     currentBudgetMachines = budget.machines ? JSON.parse(JSON.stringify(budget.machines)) : [];
     if (budget.filamentos && budget.filamentos.length > 0) {
@@ -10537,15 +10446,7 @@ function copyBudget(id) {
     document.getElementById('orc-dias-mes').value = budget.diasMes;
     const savedMode = budget.modoCalculo === 'geral' ? 'grafica' : (budget.modoCalculo || 'grafica');
     document.getElementById('orc-modo-calculo').value = savedMode;
-    document.getElementById('orc-falhas').value = budget.falhas || 10;
-    document.getElementById('orc-acabamento').value = budget.acabamento || 10;
-    document.getElementById('orc-fixacao').value = budget.fixacao || 0.10;
-    document.getElementById('orc-roi-meses').value = budget.roiMeses || 12;
-    document.getElementById('orc-maquinas-ativas').value = budget.maquinasAtivas || 1;
-    if (budget.custoFixo3D !== undefined) document.getElementById('orc-custo-fixo-3d').value = budget.custoFixo3D;
-    if (budget.precoLuz !== undefined) document.getElementById('orc-preco-luz').value = budget.precoLuz;
-    if (budget.horasDia3d !== undefined) document.getElementById('orc-horas-dia-3d').value = budget.horasDia3d;
-    if (budget.diasMes3d !== undefined) document.getElementById('orc-dias-mes-3d').value = budget.diasMes3d;
+    if (budget.horaMaquinaImpressoras !== undefined) document.getElementById('orc-hora-maquina-impressoras').value = budget.horaMaquinaImpressoras;
     currentBudgetMaterials = budget.materials ? JSON.parse(JSON.stringify(budget.materials)) : [];
     currentBudgetMachines = budget.machines ? JSON.parse(JSON.stringify(budget.machines)) : [];
     if (budget.filamentos && budget.filamentos.length > 0) {
@@ -11378,11 +11279,6 @@ function addOrcamentoEventListeners() {
         toggleOrcamentoMode();
     });
     o('orc-modo-calculo', 'change', toggleOrcamentoMode);
-    o('orc-falhas', 'input', calculateBudget);
-    o('orc-acabamento', 'input', calculateBudget);
-    o('orc-fixacao', 'input', calculateBudget);
-    o('orc-roi-meses', 'input', calculateBudget);
-    o('orc-maquinas-ativas', 'input', calculateBudget);
 
     o('orc-venda-lojista-check', 'change', toggleVendaLojistaUI);
     o('orc-b2b-margem-consignacao', 'input', function() { const el = document.getElementById('orc-b2b-custo-loja-consignacao'); if (el) el._orcB2BManual = false; renderResultadoVendaLojista(); });
@@ -11391,11 +11287,7 @@ function addOrcamentoEventListeners() {
     o('orc-b2b-custo-loja-venda-direta', 'input', function() { this._orcB2BManual = true; orcPrecoFinalLojistaChanged = true; renderResultadoVendaLojista(); });
     o('orc-vl-restaurar-padroes', 'click', restaurarPadroesVendaLojista);
 
-    ['orc-aluguel', 'orc-internet', 'orc-mei', 'orc-outros', 'orc-horas-dia', 'orc-dias-mes'].forEach(id => {
-        o(id, 'input', calculateBudget);
-    });
-
-    ['orc-custo-fixo-3d', 'orc-preco-luz', 'orc-horas-dia-3d', 'orc-dias-mes-3d'].forEach(id => {
+    ['orc-aluguel', 'orc-internet', 'orc-mei', 'orc-outros', 'orc-horas-dia', 'orc-dias-mes', 'orc-hora-maquina-impressoras'].forEach(id => {
         o(id, 'input', calculateBudget);
     });
 

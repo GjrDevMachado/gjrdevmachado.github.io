@@ -8030,7 +8030,7 @@ safeAddListener('produto-form', 'submit', function(e) {
     safeAddListener('hamburger-btn', 'click', openSidebar);
     safeAddListener('sidebar-overlay', 'click', closeSidebar);
 
-    sidebar.addEventListener('click', (e) => {
+    if (sidebar) sidebar.addEventListener('click', (e) => {
         if (e.target.closest('.sidebar-item')) {
             if (!overlay.classList.contains('hidden')) {
                 closeSidebar();
@@ -8405,6 +8405,24 @@ function populateFilamentoSelect() {}
 
 function getTempoImpressaoMin() {
     return currentBudgetFilaments.reduce((sum, f) => sum + (f.selectedTimeMinutes || 0), 0);
+}
+
+function getOrcamento3DDefaultPower() {
+    const powers = machines.map(m => parseFloat(m.power)).filter(p => p > 0);
+    if (!powers.length) return 200;
+    return powers.reduce((sum, p) => sum + p, 0) / powers.length;
+}
+
+function getOrcamento3DEnergyCost(tempoImpressao) {
+    const precoLuz = parseFloat(document.getElementById('orc-preco-luz')?.value) || 0;
+    if (precoLuz <= 0 || tempoImpressao <= 0) return 0;
+    const withTime = currentBudgetMachines.reduce((sum, m) => {
+        const machineObj = m.machineIndex !== undefined ? machines[m.machineIndex] : machines.find(mac => mac.name === m.name);
+        const power = parseFloat(machineObj?.power) || 0;
+        return power > 0 && (m.timeMinutes || 0) > 0 ? sum + (power / 1000) * precoLuz * (m.timeMinutes / 60) : sum;
+    }, 0);
+    if (withTime > 0) return withTime;
+    return (getOrcamento3DDefaultPower() / 1000) * precoLuz * (tempoImpressao / 60);
 }
 
 function addFilamento(name, priceKg) {
@@ -8795,6 +8813,7 @@ function toggleOrcamentoMode() {
 }
 
 function initOrcamentoModule() {
+    addOrcamentoEventListeners();
     loadOrcamentoData();
     const clienteSelect = document.getElementById('orc-cliente');
     if (clienteSelect) {
@@ -9240,7 +9259,6 @@ function calculateBudget() {
         const roiMeses = parseFloat(document.getElementById('orc-roi-meses').value) || 1;
         const maquinasAtivas = parseFloat(document.getElementById('orc-maquinas-ativas').value) || 1;
         const custoFixo3D = parseFloat(document.getElementById('orc-custo-fixo-3d').value) || 0;
-        const precoLuz3D = parseFloat(document.getElementById('orc-preco-luz').value) || 0;
         const horasDia3d = parseFloat(document.getElementById('orc-horas-dia-3d').value) || 8;
         const diasMes3d = parseFloat(document.getElementById('orc-dias-mes-3d').value) || 22;
 
@@ -9260,11 +9278,11 @@ function calculateBudget() {
             });
         }
 
-        const custoFixoHora3d = horasMes3dCalc > 0 ? (custoFixo3D + precoLuz3D) / horasMes3dCalc : 0;
+        const custoFixoHora3d = horasMes3dCalc > 0 ? custoFixo3D / horasMes3dCalc : 0;
         const custoMateriaisInsumos = currentBudgetMaterials.reduce((sum, m) => sum + m.quantity * m.unitCost, 0);
         custoMateriais = custoFilamento + custoMateriaisInsumos;
         custoMO = 0;
-        custoFixo = custoFixoHora3d * (tempoImpressao / 60);
+        custoFixo = custoFixoHora3d * (tempoImpressao / 60) + getOrcamento3DEnergyCost(tempoImpressao);
         return custoMateriais + custoMaquinas + custoFalhas + custoAcabamento + custoFixacaoTotal + custoROI + custoFixo;
     }
 
@@ -9304,10 +9322,9 @@ function calculateBudget() {
         }
 
         const custoFixo3D = parseFloat(document.getElementById('orc-custo-fixo-3d').value) || 0;
-        const precoLuz3D = parseFloat(document.getElementById('orc-preco-luz').value) || 0;
-        const custoFixoHora3d = horasMes3dCalc > 0 ? (custoFixo3D + precoLuz3D) / horasMes3dCalc : 0;
+        const custoFixoHora3d = horasMes3dCalc > 0 ? custoFixo3D / horasMes3dCalc : 0;
         const custoFixoGrafica = custoFixoHora * (tempoGasto / 60);
-        const custoFixoImpressao = custoFixoHora3d * (tempoImpressao / 60);
+        const custoFixoImpressao = custoFixoHora3d * (tempoImpressao / 60) + getOrcamento3DEnergyCost(tempoImpressao);
 
         custoMateriais = custoFilamento + custoMateriaisGrafica;
         custoMO = custoMOGrafica;
@@ -9591,7 +9608,6 @@ async function saveBudget() {
         const roiMeses = parseFloat(document.getElementById('orc-roi-meses').value) || 1;
         const maquinasAtivas = parseFloat(document.getElementById('orc-maquinas-ativas').value) || 1;
         const custoFixo3D = parseFloat(document.getElementById('orc-custo-fixo-3d').value) || 0;
-        const precoLuz3D = parseFloat(document.getElementById('orc-preco-luz').value) || 0;
         const horasDia3d = parseFloat(document.getElementById('orc-horas-dia-3d').value) || 8;
         const diasMes3d = parseFloat(document.getElementById('orc-dias-mes-3d').value) || 22;
         const horasMes3dCalc = horasDia3d * diasMes3d;
@@ -9608,12 +9624,12 @@ async function saveBudget() {
                 }
             });
         }
-        const custoFixoHora3d = horasMes3dCalc > 0 ? (custoFixo3D + precoLuz3D) / horasMes3dCalc : 0;
+        const custoFixoHora3d = horasMes3dCalc > 0 ? custoFixo3D / horasMes3dCalc : 0;
         const custoMateriaisInsumos = currentBudgetMaterials.reduce((sum, m) => sum + m.quantity * m.unitCost, 0);
         custoMateriais = custoFilamento + custoMateriaisInsumos;
         custoMaquinas = custoMaquinasLoc;
         custoMO = 0;
-        custoFixo = custoFixoHora3d * (tempoImpressao / 60);
+        custoFixo = custoFixoHora3d * (tempoImpressao / 60) + getOrcamento3DEnergyCost(tempoImpressao);
         custoTotal = custoMateriais + custoMaquinas + custoFalhas + custoAcabamento + custoFixacaoTotal + custoROI + custoFixo;
         precoSugerido = taxa >= 100 ? 0 : (custoTotal * (1 + margem / 100) + taxaFixa) / (1 - taxa / 100);
     } else if (baseModoCalc2 === 'misto') {
@@ -9627,7 +9643,6 @@ async function saveBudget() {
         const roiMeses = parseFloat(document.getElementById('orc-roi-meses').value) || 1;
         const maquinasAtivas = parseFloat(document.getElementById('orc-maquinas-ativas').value) || 1;
         const custoFixo3D = parseFloat(document.getElementById('orc-custo-fixo-3d').value) || 0;
-        const precoLuz3D = parseFloat(document.getElementById('orc-preco-luz').value) || 0;
         const horasDia3d = parseFloat(document.getElementById('orc-horas-dia-3d').value) || 8;
         const diasMes3d = parseFloat(document.getElementById('orc-dias-mes-3d').value) || 22;
         const horasMes3dCalc = horasDia3d * diasMes3d;
@@ -9644,9 +9659,9 @@ async function saveBudget() {
                 }
             });
         }
-        const custoFixoHora3d = horasMes3dCalc > 0 ? (custoFixo3D + precoLuz3D) / horasMes3dCalc : 0;
+        const custoFixoHora3d = horasMes3dCalc > 0 ? custoFixo3D / horasMes3dCalc : 0;
         const custoFixoGrafica = custoFixoHora * (tempoGasto / 60);
-        const custoFixoImpressao = custoFixoHora3d * (tempoImpressao / 60);
+        const custoFixoImpressao = custoFixoHora3d * (tempoImpressao / 60) + getOrcamento3DEnergyCost(tempoImpressao);
         const custoMaquinasLoc = currentBudgetMachines.reduce((sum, m) => sum + (m.timeMinutes / 60) * m.costPerHour, 0);
         custoMateriais = custoFilamento + custoMateriaisGrafica;
         custoMaquinas = custoMaquinasLoc;
@@ -11090,7 +11105,10 @@ function printBudget() {
     setTimeout(() => window.print(), 500);
 }
 
+let orcEventListenersAttached = false;
 function addOrcamentoEventListeners() {
+    if (orcEventListenersAttached) return;
+    orcEventListenersAttached = true;
     const o = (id, event, handler) => {
         const el = document.getElementById(id);
         if (el) el.addEventListener(event, handler);

@@ -9570,9 +9570,15 @@ function computeBudgetCosts(updatePrecoFinalInput = false) {
         const custoFixoImpressao = custoFixoHora3d * (tempoImpressao / 60) + custoEnergia3d;
 
         custoMateriais = custoFilamento + custoMateriaisInsumos + custoFalhas + custoAcabamento + custoFixacaoTotal;
-        custoMaquinas = custoMaquinasBase + custoROI;
-        custoMO = baseModoCalc === 'impressao3d' ? 0 : custoMOGrafica;
-        custoFixo = baseModoCalc === 'impressao3d' ? custoFixoImpressao : (custoFixoGrafica + custoFixoImpressao);
+        if (baseModoCalc === 'impressao3d') {
+            custoMaquinas = custoROI;
+            custoMO = 0;
+            custoFixo = custoFixoImpressao + custoMaquinasBase;
+        } else {
+            custoMaquinas = custoMaquinasBase + custoROI;
+            custoMO = custoMOGrafica;
+            custoFixo = custoFixoGrafica + custoFixoImpressao;
+        }
         custoTotal = custoMateriais + custoMaquinas + custoMO + custoFixo;
     } else {
         custoMateriais = custoMateriaisInsumos;

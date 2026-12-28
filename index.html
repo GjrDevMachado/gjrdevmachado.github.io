@@ -920,6 +920,7 @@
                         <p class="text-xs text-[var(--text-secondary)]">Custos Totais</p>
                         <p id="dre-custos-totais" class="text-2xl font-bold text-red-600">R$ 0,00</p>
                         <p id="dre-custos-detalhe" class="text-[11px] text-[var(--text-secondary)] mt-1"></p>
+                        <p id="dre-custos-natureza-detalhe" class="text-[11px] text-[var(--text-secondary)] mt-1"></p>
                     </div>
                     <div class="p-4 rounded-lg bg-[var(--bg-tertiary)] border border-[var(--border-color)]">
                         <p class="text-xs text-[var(--text-secondary)]">Resultado Líquido</p>
@@ -949,6 +950,35 @@
                         <div class="relative h-64 w-full">
                             <canvas id="dre-cost-chart"></canvas>
                         </div>
+                    </div>
+                </div>
+
+                <div class="bg-[var(--bg-tertiary)] p-4 rounded-lg border border-[var(--border-color)]">
+                    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
+                        <div>
+                            <h4 class="font-semibold">Custos Desmembrados por Natureza</h4>
+                            <p class="text-xs text-[var(--text-secondary)]">Material, mão de obra, máquinas, fixo, taxas e despesas por origem do custo.</p>
+                        </div>
+                        <p class="text-xs text-[var(--text-secondary)]" id="dre-natureza-note"></p>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-sm min-w-[720px]">
+                            <thead>
+                                <tr class="border-b text-left">
+                                    <th class="p-2">Natureza</th>
+                                    <th class="p-2 text-right">PDV</th>
+                                    <th class="p-2 text-right">Serviços</th>
+                                    <th class="p-2 text-right">Revenda</th>
+                                    <th class="p-2 text-right">Eventos</th>
+                                    <th class="p-2 text-right">Total</th>
+                                    <th class="p-2 text-right">% dos Custos</th>
+                                </tr>
+                            </thead>
+                            <tbody id="dre-natureza-body">
+                                <tr><td colspan="7" class="p-3 text-center text-gray-500">Sem dados no per?odo.</td></tr>
+                            </tbody>
+                            <tfoot id="dre-natureza-total-row"></tfoot>
+                        </table>
                     </div>
                 </div>
 
@@ -2202,6 +2232,6 @@
 <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-<script src="script.js"></script>
+<script src="script.js?v=20261228-3d-costs"></script>
 </body>
 </html>

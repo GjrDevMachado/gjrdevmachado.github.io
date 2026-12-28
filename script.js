@@ -872,9 +872,10 @@ async function loadDataFromSupabase() {
                 customerId: t.cliente_id, 
                 method: t.metodo_pagamento, 
                 installments: t.parcelas, 
-                status: t.status, 
+                status: t.status,
                 reversed: t.estornada || false, 
                 items: itemsFormatados,
+                natureza: normalizeNaturezaMap(t.custos_natureza_json),
                 modoCalculo: t.modo_calculo || null
             };
         });
@@ -2531,14 +2532,15 @@ async function processSale(paymentDetails) {
         
         const total = subtotal - totalDiscount;
         
-        let totalCost = cart.items.reduce((sum, item) => sum + (getItemCost(item) * item.quantity), 0);
+        let taxaEmReais = 0;
 
         if (paymentDetails.netReceived !== null && paymentDetails.netReceived !== undefined && !isNaN(paymentDetails.netReceived)) {
             if (paymentDetails.netReceived < total && paymentDetails.netReceived >= 0) {
-                const taxaEmReais = total - paymentDetails.netReceived;
-                totalCost += taxaEmReais;
+                taxaEmReais = total - paymentDetails.netReceived;
             }
         }
+        const itensCustoTotal = cart.items.reduce((sum, item) => sum + (getItemCost(item) * item.quantity), 0);
+        const totalCost = itensCustoTotal + taxaEmReais;
 
         const customerId = document.getElementById('customer-select').value || 1;
 
@@ -2556,12 +2558,19 @@ async function processSale(paymentDetails) {
         const uniqueModes = [...new Set(cart.items.map(item => item.modoCalculo || 'grafica'))];
         const modoCalculo = uniqueModes.length === 1 ? uniqueModes[0] : 'misto';
 
+        const custosNatureza = buildSaleNatureCosts(
+            cart.items.map(item => ({ id: item.id, cost: getItemCost(item), quantity: item.quantity, customPricing: !!item.customPricing })),
+            taxaEmReais,
+            totalCost
+        );
+
         const novaTransacao = {
             id: transacaoId, 
             tipo: 'venda',
             cliente_id: parseInt(customerId),
             valor_total: total,
             custo_total: totalCost,
+            custos_natureza_json: JSON.stringify(custosNatureza),
             desconto_geral: generalDiscountAmount,
             descricao: JSON.stringify(itensParaDescricao),
             metodo_pagamento: methodsStr,
@@ -2571,7 +2580,7 @@ async function processSale(paymentDetails) {
             modo_calculo: modoCalculo
         };
 
-        const { error: transacaoError } = await supabaseClient.from('transacoes').insert([novaTransacao]);
+        const transacaoError = await insertTransacoesWithNatureza([novaTransacao]);
         if (transacaoError) throw transacaoError;
 
         const itensParaInserir = cart.items.map(item => {
@@ -3148,9 +3157,11 @@ async function saveBatchSales() {
             });
 
             const total = Math.max(0, subtotal - totalDiscount);
+            let taxaEmReais = 0;
             sale.methods.forEach(method => {
-                if (method.received < method.amount) totalCost += method.amount - method.received;
+                if (method.received < method.amount) taxaEmReais += method.amount - method.received;
             });
+            totalCost += taxaEmReais;
 
             transacoesRows.push({
                 id: transacaoId,
@@ -3158,6 +3169,7 @@ async function saveBatchSales() {
                 cliente_id: sale.customerId || 1,
                 valor_total: total,
                 custo_total: totalCost,
+                custos_natureza_json: JSON.stringify(buildSaleNatureCosts(descricaoItens, taxaEmReais, totalCost)),
                 desconto_geral: 0,
                 descricao: JSON.stringify(descricaoItens),
                 metodo_pagamento: JSON.stringify(sale.methods),
@@ -3170,7 +3182,7 @@ async function saveBatchSales() {
 
         const CHUNK = 50;
         for (let i = 0; i < transacoesRows.length; i += CHUNK) {
-            const { error } = await supabaseClient.from('transacoes').insert(transacoesRows.slice(i, i + CHUNK));
+            const error = await insertTransacoesWithNatureza(transacoesRows.slice(i, i + CHUNK));
             if (error) throw error;
         }
         for (let i = 0; i < itensRows.length; i += CHUNK) {
@@ -4564,6 +4576,7 @@ async function importSalesBatch() {
                 cliente_id: customerId,
                 valor_total: valor,
                 custo_total: custoTotal,
+                custos_natureza_json: JSON.stringify(buildSaleNatureCosts(descricaoItems, fee, custoTotal)),
                 desconto_geral: 0,
                 descricao: JSON.stringify(descricaoItems),
                 metodo_pagamento: methodsStr,
@@ -4588,7 +4601,7 @@ async function importSalesBatch() {
         let inserted = 0;
         for (let i = 0; i < transacoesRows.length; i += CHUNK) {
             const chunk = transacoesRows.slice(i, i + CHUNK);
-            const { error } = await supabaseClient.from('transacoes').insert(chunk);
+            const error = await insertTransacoesWithNatureza(chunk);
             if (error) throw new Error(`Falha ao gravar vendas (lote ${Math.floor(i / CHUNK) + 1}): ${error.message}`);
             inserted += chunk.length;
         }
@@ -5039,6 +5052,7 @@ async function importAllData(event) {
                                 id: t.id, tipo: t.type,
                                 cliente_id: t.customerId || 1,
                                 valor_total: t.amount, custo_total: t.cost || 0, desconto_geral: t.discount || 0,
+                                custos_natureza_json: t.natureza ? JSON.stringify(t.natureza) : null,
                                 descricao: t.type === 'venda' ? descricaoItens : t.description || null,
                                 metodo_pagamento: t.method || null, parcelas: t.installments || 1, status: t.status || 'Pago',
                                 data_venda: localISOStringWithOffset(new Date(t.date))
@@ -5373,6 +5387,114 @@ function switchView(viewId) {
     if (viewId === 'produtos-view') {
         renderProductsView();
     }
+}
+
+// ===================================================================================
+// DESMEMBRAMENTO DE CUSTOS POR NATUREZA
+// ===================================================================================
+
+const DRE_NATUREZAS = [
+    { key: 'material', label: 'Material / Insumos' },
+    { key: 'mao_de_obra', label: 'Mão de Obra' },
+    { key: 'maquinas', label: 'Máquinas / Energia' },
+    { key: 'fixo', label: 'Custo Fixo' },
+    { key: 'taxas', label: 'Taxas / Marketplace / Evento' },
+    { key: 'alimentacao', label: 'Alimentação' },
+    { key: 'deslocamento', label: 'Deslocamento' },
+    { key: 'outros', label: 'Outros / Não classificado' }
+];
+
+const DRE_NATUREZA_KEYS = DRE_NATUREZAS.map(n => n.key);
+
+function emptyNaturezaMap() {
+    const map = {};
+    DRE_NATUREZA_KEYS.forEach(k => { map[k] = 0; });
+    return map;
+}
+
+function addNaturezaValue(map, key, value) {
+    const k = DRE_NATUREZA_KEYS.includes(key) ? key : 'outros';
+    map[k] = (parseFloat(map[k]) || 0) + (Number(value) || 0);
+}
+
+function reconcileNaturezaMap(map, expectedTotal) {
+    DRE_NATUREZA_KEYS.forEach(k => { map[k] = Math.round((parseFloat(map[k]) || 0) * 100) / 100; });
+    const sum = DRE_NATUREZA_KEYS.reduce((s, k) => s + map[k], 0);
+    const expected = Math.round((Number(expectedTotal) || 0) * 100) / 100;
+    const diff = Math.round((expected - sum) * 100) / 100;
+    if (Math.abs(diff) > 0.0001) {
+        let target = 'outros';
+        if (map[target] + diff < 0) {
+            target = DRE_NATUREZA_KEYS.reduce((a, b) => map[a] >= map[b] ? a : b);
+        }
+        map[target] = Math.round((map[target] + diff) * 100) / 100;
+    }
+    return map;
+}
+
+function normalizeNaturezaMap(value) {
+    if (!value) return null;
+    let parsed = value;
+    if (typeof parsed === 'string') {
+        try { parsed = JSON.parse(parsed); } catch (e) { return null; }
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    if (!DRE_NATUREZA_KEYS.some(k => parsed[k] !== undefined)) return null;
+    const map = emptyNaturezaMap();
+    DRE_NATUREZA_KEYS.forEach(k => { map[k] = parseFloat(parsed[k]) || 0; });
+    return map;
+}
+
+function buildSaleNatureCosts(items, taxaEmReais = 0, expectedTotal = null) {
+    const map = emptyNaturezaMap();
+    let itensTotal = 0;
+    (items || []).forEach(item => {
+        const qtd = Math.max(0, parseFloat(item.quantity) || 0);
+        const custoUnit = parseFloat(item.cost) || 0;
+        const target = custoUnit * qtd;
+        itensTotal += target;
+        if (target <= 0) return;
+
+        const prod = (products || []).find(p => String(p.id) === String(item.id));
+        const bd = prod && prod.budgetData;
+        const bdQtd = bd ? (parseFloat(bd.quantidade) || 1) : 1;
+        const bdMateriais = (parseFloat(bd?.custoMateriais) || 0) / bdQtd;
+        const bdMaquinas = (parseFloat(bd?.custoMaquinas) || 0) / bdQtd;
+        const bdMO = (parseFloat(bd?.custoMO) || 0) / bdQtd;
+        const bdFixo = (parseFloat(bd?.custoFixo) || 0) / bdQtd;
+        const bdTaxas = (parseFloat(bd?.custoMarketplace) || 0) / bdQtd;
+        const bdCustoProd = (parseFloat(bd?.custoTotal) || 0) / bdQtd;
+        const bdOutros = Math.max(0, bdCustoProd - bdMateriais - bdMaquinas - bdMO - bdFixo);
+        const bdTotal = bdMateriais + bdMaquinas + bdMO + bdFixo + bdTaxas + bdOutros;
+
+        if (bd && !item.customPricing && bdTotal > 0) {
+            const ratio = target / bdTotal;
+            addNaturezaValue(map, 'material', bdMateriais * ratio);
+            addNaturezaValue(map, 'maquinas', bdMaquinas * ratio);
+            addNaturezaValue(map, 'mao_de_obra', bdMO * ratio);
+            addNaturezaValue(map, 'fixo', bdFixo * ratio);
+            addNaturezaValue(map, 'taxas', bdTaxas * ratio);
+            addNaturezaValue(map, 'outros', bdOutros * ratio);
+        } else {
+            addNaturezaValue(map, 'outros', target);
+        }
+    });
+    const taxa = Math.max(0, Number(taxaEmReais) || 0);
+    addNaturezaValue(map, 'taxas', taxa);
+    return reconcileNaturezaMap(map, expectedTotal != null ? expectedTotal : itensTotal + taxa);
+}
+
+async function insertTransacoesWithNatureza(rows) {
+    let { error } = await supabaseClient.from('transacoes').insert(rows);
+    if (error && (error.code === '42703' || String(error.message || '').includes('custos_natureza_json'))) {
+        const fallback = rows.map(r => {
+            const copy = { ...r };
+            delete copy.custos_natureza_json;
+            return copy;
+        });
+        ({ error } = await supabaseClient.from('transacoes').insert(fallback));
+    }
+    return error;
 }
 
 // ===================================================================================
@@ -5743,6 +5865,132 @@ function renderDREDashboard() {
         'Evento - Deslocamento': despesaFeirasDeslocamento,
         'Evento - Outros': despesaFeirasOutros
     });
+    const natureza = buildDRENaturezaBreakdown(
+        sales, servicesInRange, resaleSalesInRange, feiraInRange,
+        { pdv: custoProdutosVendidos, servicos: custoServicos, revenda: custoRevenda, eventos: despesaFeirasTotal },
+        custosTotais
+    );
+    renderDRENaturezaBreakdown(natureza, custosTotais);
+}
+
+function buildDRENaturezaBreakdown(sales, servicesInRange, resaleSalesInRange, feiraInRange, originTotals, custosTotais) {
+    const origins = ['pdv', 'servicos', 'revenda', 'eventos'];
+    const matrix = {};
+    DRE_NATUREZA_KEYS.forEach(k => {
+        matrix[k] = { pdv: 0, servicos: 0, revenda: 0, eventos: 0, total: 0 };
+    });
+    let naoClassificado = 0;
+
+    const add = (origem, key, value, countAsUnclassified = false) => {
+        const val = Number(value) || 0;
+        if (!val) return;
+        const k = DRE_NATUREZA_KEYS.includes(key) ? key : 'outros';
+        matrix[k][origem] += val;
+        if (countAsUnclassified) naoClassificado += val;
+    };
+
+    (sales || []).forEach(t => {
+        const nat = normalizeNaturezaMap(t.natureza);
+        if (nat) {
+            DRE_NATUREZA_KEYS.forEach(k => add('pdv', k, nat[k]));
+        } else {
+            add('pdv', 'outros', parseFloat(t.cost) || 0, true);
+        }
+    });
+
+    (servicesInRange || []).forEach(st => {
+        (st.costs || []).forEach(c => add('servicos', c?.categoria, c?.value, !DRE_NATUREZA_KEYS.includes(c?.categoria)));
+    });
+
+    (resaleSalesInRange || []).forEach(pt => {
+        const custoTotal = (parseFloat(pt.valor) || 0) - (parseFloat(pt.lucro) || 0);
+        const costs = pt.costs || [];
+        const extras = costs.reduce((s, c) => s + (parseFloat(c?.value) || 0), 0);
+        add('revenda', 'material', Math.max(0, custoTotal - extras));
+        costs.forEach(c => add('revenda', c?.categoria, c?.value, !DRE_NATUREZA_KEYS.includes(c?.categoria)));
+    });
+
+    (feiraInRange || []).forEach(f => {
+        add('eventos', 'taxas', f.pagamento);
+        add('eventos', 'alimentacao', f.alimentacao);
+        add('eventos', 'deslocamento', f.deslocamento);
+        add('eventos', 'outros', f.outros);
+    });
+
+    origins.forEach(orig => {
+        const expected = Math.round((Number(originTotals?.[orig]) || 0) * 100) / 100;
+        const current = Math.round(DRE_NATUREZA_KEYS.reduce((s, k) => s + matrix[k][orig], 0) * 100) / 100;
+        const diff = Math.round((expected - current) * 100) / 100;
+        if (Math.abs(diff) > 0.0001) {
+            matrix.outros[orig] += diff;
+            if (orig !== 'eventos') naoClassificado += diff;
+        }
+    });
+    DRE_NATUREZA_KEYS.forEach(k => {
+        matrix[k].total = Math.round(origins.reduce((s, o) => s + matrix[k][o], 0) * 100) / 100;
+    });
+
+    const grandTotal = DRE_NATUREZA_KEYS.reduce((s, k) => s + matrix[k].total, 0);
+    const totalDiff = Math.round(((Number(custosTotais) || 0) - grandTotal) * 100) / 100;
+    if (Math.abs(totalDiff) > 0.0001) {
+        matrix.outros.total = Math.round((matrix.outros.total + totalDiff) * 100) / 100;
+    }
+    return { matrix, naoClassificado };
+}
+
+function renderDRENaturezaBreakdown({ matrix, naoClassificado }, custosTotais) {
+    const tbody = document.getElementById('dre-natureza-body');
+    const tfoot = document.getElementById('dre-natureza-total-row');
+    const detalhe = document.getElementById('dre-custos-natureza-detalhe');
+    const note = document.getElementById('dre-natureza-note');
+    if (!tbody) return;
+
+    const active = DRE_NATUREZAS.filter(n => Math.abs(matrix[n.key]?.total || 0) > 0.001);
+    if (custosTotais <= 0 || active.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="7" class="p-3 text-center text-gray-500">Sem custos no per?odo.</td></tr>';
+        if (tfoot) tfoot.innerHTML = '';
+        if (detalhe) detalhe.textContent = '';
+        if (note) note.textContent = '';
+        return;
+    }
+
+    tbody.innerHTML = active.map(n => {
+        const r = matrix[n.key];
+        const pct = custosTotais > 0 ? (r.total / custosTotais) * 100 : 0;
+        return `<tr class="border-b border-[var(--border-color)]">
+            <td class="p-2 font-medium">${escapeHtml(n.label)}</td>
+            <td class="p-2 text-right">${formatCurrency(r.pdv)}</td>
+            <td class="p-2 text-right">${formatCurrency(r.servicos)}</td>
+            <td class="p-2 text-right">${formatCurrency(r.revenda)}</td>
+            <td class="p-2 text-right">${formatCurrency(r.eventos)}</td>
+            <td class="p-2 text-right font-semibold text-red-600">${formatCurrency(r.total)}</td>
+            <td class="p-2 text-right">${pct.toFixed(1)}%</td>
+        </tr>`;
+    }).join('');
+
+    if (tfoot) {
+        const cols = ['pdv', 'servicos', 'revenda', 'eventos'];
+        const sums = cols.map(o => DRE_NATUREZA_KEYS.reduce((s, k) => s + matrix[k][o], 0));
+        tfoot.innerHTML = `<tr class="font-bold border-t-2 border-[var(--border-color)]">
+            <td class="p-2">Total</td>
+            ${sums.map(v => `<td class="p-2 text-right">${formatCurrency(v)}</td>`).join('')}
+            <td class="p-2 text-right text-red-600">${formatCurrency(custosTotais)}</td>
+            <td class="p-2 text-right">100,0%</td>
+        </tr>`;
+    }
+
+    if (detalhe) {
+        detalhe.textContent = active
+            .sort((a, b) => matrix[b.key].total - matrix[a.key].total)
+            .slice(0, 5)
+            .map(n => `${n.label}: ${formatCurrency(matrix[n.key].total)}`)
+            .join(' · ');
+    }
+    if (note) {
+        note.textContent = naoClassificado > 0.001
+            ? `Inclui ${formatCurrency(naoClassificado)} em Outros / Não classificado (lançamentos anteriores ou sem categoria).`
+            : '100% dos custos classificados por natureza.';
+    }
 }
 
 function renderDREClienteComparativo(sales) {
@@ -6414,14 +6662,17 @@ function deleteServiceCategory(categoryId) {
 
 // --- CUSTOS (linhas dinâmicas) ---
 
-function addServiceCostRow(containerId, name = '', value = '') {
+function addServiceCostRow(containerId, name = '', value = '', categoria = 'outros') {
     const container = document.getElementById(containerId);
     if (!container) return;
     const row = document.createElement('div');
-    row.className = 'service-cost-row grid grid-cols-[1fr_1fr_auto] gap-2 items-center';
+    row.className = 'service-cost-row grid grid-cols-[1fr_1fr_130px_auto] gap-2 items-center';
+    const selected = DRE_NATUREZA_KEYS.includes(categoria) ? categoria : 'outros';
+    const options = DRE_NATUREZAS.map(n => `<option value="${n.key}"${n.key === selected ? ' selected' : ''}>${escapeHtml(n.label)}</option>`).join('');
     row.innerHTML = `
-        <input type="text" class="service-cost-name w-full border rounded p-1.5 text-sm bg-[var(--bg-secondary)]" placeholder="Custo (ex: Combustível)" value="${name}">
-        <input type="number" class="service-cost-value w-full border rounded p-1.5 text-sm bg-[var(--bg-secondary)]" placeholder="Valor (R$)" step="0.01" min="0" value="${value}">
+        <input type="text" class="service-cost-name w-full border rounded p-1.5 text-sm bg-[var(--bg-secondary)]" placeholder="Custo (ex: Combustível)" value="${escapeHtml(name)}">
+        <input type="number" class="service-cost-value w-full border rounded p-1.5 text-sm bg-[var(--bg-secondary)]" placeholder="Valor (R$)" step="0.01" min="0" value="${escapeHtml(value)}">
+        <select class="service-cost-categoria w-full border rounded p-1.5 text-sm bg-[var(--bg-secondary)]" title="Natureza do custo">${options}</select>
         <button type="button" class="remove-service-cost-btn text-red-500 hover:text-red-700 p-1" title="Remover custo"><i class="fas fa-times"></i></button>
     `;
     container.appendChild(row);
@@ -6443,8 +6694,9 @@ function collectServiceCostRows(containerId) {
     container.querySelectorAll('.service-cost-row').forEach(row => {
         const name = row.querySelector('.service-cost-name').value.trim();
         const value = parseFloat(row.querySelector('.service-cost-value').value) || 0;
-        if (name) costs.push({ name, value });
-        else if (value > 0) costs.push({ name: 'Custo', value });
+        const categoria = row.querySelector('.service-cost-categoria')?.value || 'outros';
+        if (name) costs.push({ name, value, categoria });
+        else if (value > 0) costs.push({ name: 'Custo', value, categoria });
     });
     return costs;
 }
@@ -6530,7 +6782,7 @@ function openEditServiceModal(serviceId) {
     const container = document.getElementById('servico-custos-container');
     container.innerHTML = '';
     if (service.costs && service.costs.length > 0) {
-        service.costs.forEach(c => addServiceCostRow('servico-custos-container', c.name, c.value));
+        service.costs.forEach(c => addServiceCostRow('servico-custos-container', c.name, c.value, c.categoria));
     } else {
         addServiceCostRow('servico-custos-container');
     }
@@ -6651,7 +6903,7 @@ function prefillServiceTransactionForm(serviceId) {
     if (!container) return;
     container.innerHTML = '';
     if (svc && svc.costs && svc.costs.length > 0) {
-        svc.costs.forEach(c => addServiceCostRow('transacao-custos-container', c.name, c.value));
+        svc.costs.forEach(c => addServiceCostRow('transacao-custos-container', c.name, c.value, c.categoria));
     } else {
         addServiceCostRow('transacao-custos-container');
     }
@@ -6688,7 +6940,7 @@ function openEditServiceTransactionModal(transactionId) {
     const container = document.getElementById('transacao-custos-container');
     container.innerHTML = '';
     if (st.costs && st.costs.length > 0) {
-        st.costs.forEach(c => addServiceCostRow('transacao-custos-container', c.name, c.value));
+        st.costs.forEach(c => addServiceCostRow('transacao-custos-container', c.name, c.value, c.categoria));
     } else {
         addServiceCostRow('transacao-custos-container');
     }
@@ -6935,7 +7187,7 @@ function openEditProductResaleModal(productId) {
     const container = document.getElementById('produto-custos-container');
     container.innerHTML = '';
     if (product.costs && product.costs.length > 0) {
-        product.costs.forEach(c => addServiceCostRow('produto-custos-container', c.name, c.value));
+        product.costs.forEach(c => addServiceCostRow('produto-custos-container', c.name, c.value, c.categoria));
     } else {
         addServiceCostRow('produto-custos-container');
     }
@@ -7079,7 +7331,7 @@ function prefillProductTransactionForm(productId) {
     if (container) {
         container.innerHTML = '';
         if (prod && prod.costs && prod.costs.length > 0) {
-            prod.costs.forEach(c => addServiceCostRow('produto-transacao-custos-container', c.name, c.value));
+            prod.costs.forEach(c => addServiceCostRow('produto-transacao-custos-container', c.name, c.value, c.categoria));
         } else {
             addServiceCostRow('produto-transacao-custos-container');
         }
@@ -7169,7 +7421,7 @@ function openEditProductTransactionModal(transactionId) {
     const container = document.getElementById('produto-transacao-custos-container');
     container.innerHTML = '';
     if (tx.costs && tx.costs.length > 0) {
-        tx.costs.forEach(c => addServiceCostRow('produto-transacao-custos-container', c.name, c.value));
+        tx.costs.forEach(c => addServiceCostRow('produto-transacao-custos-container', c.name, c.value, c.categoria));
     } else {
         addServiceCostRow('produto-transacao-custos-container');
     }
@@ -8324,7 +8576,11 @@ function aplicarCanalVendaNoFormulario(canalVenda) {
     toggleVendaLojistaUI();
 }
 
+let orcConfigLocalEditTime = 0;
+let orcConfigSyncTimer = null;
+
 function saveOrcamentoAdvancedConfig() {
+    orcConfigLocalEditTime = Date.now();
     const config = {};
     ORC_CONFIG_KEYS.forEach(id => {
         const el = document.getElementById(id);
@@ -8335,7 +8591,8 @@ function saveOrcamentoAdvancedConfig() {
     } catch (e) { console.error(e); }
     aplicarMargemCanalPadrao();
     updateHintMargemCanal();
-    syncConfigToSupabase();
+    clearTimeout(orcConfigSyncTimer);
+    orcConfigSyncTimer = setTimeout(() => syncConfigToSupabase(), 800);
 }
 
 function loadOrcamentoAdvancedConfig() {
@@ -8375,11 +8632,13 @@ async function syncConfigToSupabase() {
 }
 
 async function loadConfigFromSupabase() {
+    const requestedAt = Date.now();
     try {
         const { data: { user } } = await supabaseClient.auth.getUser();
         if (!user) return;
         const { data, error } = await supabaseClient.from('user_settings').select('settings_json').eq('user_id', user.id).maybeSingle();
         if (error) throw error;
+        if (orcConfigLocalEditTime > requestedAt) return;
         if (data && data.settings_json) {
             const config = typeof data.settings_json === 'string' ? JSON.parse(data.settings_json) : data.settings_json;
             ORC_CONFIG_KEYS.forEach(id => {
@@ -8388,6 +8647,7 @@ async function loadConfigFromSupabase() {
             });
             aplicarMargemCanalPadrao();
             updateHintMargemCanal();
+            calculateBudget();
         }
     } catch (e) {
         console.error('Erro ao carregar config do Supabase:', e);
@@ -8816,11 +9076,52 @@ function initOrcamentoModule() {
     calculateBudget();
 }
 
+function getMachineDepreciationPerHour(m) {
+    const machineValue = parseFloat(m.machineValue) || 0;
+    const depreciation = parseFloat(m.depreciation) || 0;
+    const yearsOfUse = parseFloat(m.yearsOfUse) || 0;
+    const hoursPerDay = parseFloat(m.hoursPerDay) || 0;
+    const hoursLife = depreciation || (yearsOfUse * 12 * 22 * hoursPerDay);
+    return hoursLife > 0 ? machineValue / hoursLife : 0;
+}
+
 function calculateMachineCostPerHour(m) {
-    const energyCost = (m.power / 1000) * m.electricityPrice;
-    const hoursLife = m.depreciation || (m.yearsOfUse * 12 * 22 * m.hoursPerDay);
-    const depCost = hoursLife > 0 ? m.machineValue / hoursLife : 0;
-    return energyCost + depCost;
+    const energyCost = ((parseFloat(m.power) || 0) / 1000) * (parseFloat(m.electricityPrice) || 0);
+    return energyCost + getMachineDepreciationPerHour(m);
+}
+
+function findMachineForBudgetItem(m) {
+    if (m.machineIndex !== undefined && machines[m.machineIndex]) {
+        const candidate = machines[m.machineIndex];
+        if (!m.name || candidate.name === m.name) return candidate;
+    }
+    return machines.find(mac => mac.name === m.name) || null;
+}
+
+function isOrcamento3DMode() {
+    const modoEl = document.getElementById('orc-modo-calculo');
+    const base = getBaseMode(modoEl ? modoEl.value : 'grafica');
+    return base === 'impressao3d' || base === 'misto';
+}
+
+function getBudgetMachineCostPerHour(mac) {
+    const baseCost = parseFloat(mac.costPerHour) || 0;
+    if (!isOrcamento3DMode()) return baseCost;
+    const machineObj = findMachineForBudgetItem(mac);
+    return machineObj ? getMachineDepreciationPerHour(machineObj) : baseCost;
+}
+
+function getOrcamento3DEnergyCost(tempoImpressaoMin) {
+    const luzEl = document.getElementById('orc-preco-luz');
+    const precoLuz = luzEl && luzEl.value !== '' ? (parseFloat(luzEl.value) || 0) : 0;
+    const fallbackMin = typeof tempoImpressaoMin === 'number' ? tempoImpressaoMin : getTempoImpressaoMin();
+    return currentBudgetMachines.reduce((sum, m) => {
+        const machineObj = findMachineForBudgetItem(m);
+        const power = machineObj ? (parseFloat(machineObj.power) || 0) : 0;
+        const minRaw = parseFloat(m.timeMinutes) || 0;
+        const min = minRaw > 0 ? minRaw : fallbackMin;
+        return sum + (power / 1000) * precoLuz * (min / 60);
+    }, 0);
 }
 
 async function addMachine(name, power, electricityPrice, machineValue, yearsOfUse, hoursPerDay, depreciation) {
@@ -9042,17 +9343,18 @@ function renderOrcamentoMachines() {
     }
     let total = 0;
     currentBudgetMachines.forEach((mac, i) => {
-        const cost = (mac.timeMinutes / 60) * mac.costPerHour;
+        const unitCost = getBudgetMachineCostPerHour(mac);
+        const cost = (mac.timeMinutes / 60) * unitCost;
         total += cost;
         const zeroClass = (!mac.timeMinutes || mac.timeMinutes === 0) ? 'bg-red-100 dark:bg-red-900/20' : '';
-        tbody.innerHTML += `<tr class="${zeroClass}">
+        tbody.innerHTML += `<tr data-index="${i}" class="orc-machine-row ${zeroClass}">
             <td class="p-2">${mac.name}</td>
             <td class="p-2 text-center">
                 <input type="number" value="${mac.timeMinutes}" min="0" step="any"
                     data-index="${i}" data-type="machine"
                     class="orc-qty-input w-16 text-center border rounded p-1 bg-[var(--bg-secondary)]">
             </td>
-            <td class="p-2 text-right">${formatCurrency(mac.costPerHour)}</td>
+            <td class="p-2 text-right orc-unit-cost">${formatCurrency(unitCost)}</td>
             <td class="p-2 text-right font-semibold orc-subtotal">${formatCurrency(cost)}</td>
             <td class="p-2 text-center">
                 <button data-index="${i}" class="remove-machine-btn text-red-500 hover:text-red-700"><i class="fas fa-times"></i></button>
@@ -9111,7 +9413,7 @@ function renderOrcamentoFilamentos() {
 
 function updateOrcamentoTotals() {
     const totalMateriais = currentBudgetMaterials.reduce((s, m) => s + m.quantity * m.unitCost, 0);
-    const totalMaquinas = currentBudgetMachines.reduce((s, m) => s + (m.timeMinutes / 60) * m.costPerHour, 0);
+    const totalMaquinas = currentBudgetMachines.reduce((s, m) => s + (m.timeMinutes / 60) * getBudgetMachineCostPerHour(m), 0);
     const totalFilamentos = currentBudgetFilaments.reduce((s, f) => s + (f.weight / 1000) * f.priceKg, 0);
     document.getElementById('orc-total-materiais').textContent = formatCurrency(totalMateriais);
     document.getElementById('orc-total-maquinas').textContent = formatCurrency(totalMaquinas);
@@ -9171,7 +9473,7 @@ function handleOrcamentoQtyChange(e) {
         if (subtotalCell) subtotalCell.textContent = formatCurrency(subtotal);
     } else if (type === 'machine' && currentBudgetMachines[idx]) {
         currentBudgetMachines[idx].timeMinutes = val;
-        const cost = (val / 60) * currentBudgetMachines[idx].costPerHour;
+        const cost = (val / 60) * getBudgetMachineCostPerHour(currentBudgetMachines[idx]);
         const costCell = row.querySelector('.orc-subtotal');
         if (costCell) costCell.textContent = formatCurrency(cost);
     } else if (type === 'filamento' && currentBudgetFilaments[idx]) {
@@ -9191,7 +9493,7 @@ function handleOrcamentoQtyChange(e) {
     calculateBudget();
 }
 
-function calculateBudget() {
+function computeBudgetCosts(updatePrecoFinalInput = false) {
     const qtd = parseFloat(document.getElementById('orc-quantidade').value) || 1;
     const tempoGasto = parseFloat(document.getElementById('orc-tempo-gasto').value) || 0;
     const valorHora = parseFloat(document.getElementById('orc-valor-hora').value) || 0;
@@ -9208,31 +9510,18 @@ function calculateBudget() {
     const outros = parseFloat(document.getElementById('orc-outros').value) || 0;
     const horasDia = parseFloat(document.getElementById('orc-horas-dia').value) || 1;
     const diasMes = parseFloat(document.getElementById('orc-dias-mes').value) || 1;
-
     const totalFixos = aluguel + internet + mei + outros;
     const custoFixoHora = totalFixos / (horasDia * diasMes);
-    const elTotal = document.getElementById('orc-total-custos-fixos');
-    const elCustoHora = document.getElementById('orc-custo-fixo-hora');
-    if (elTotal) elTotal.textContent = formatCurrency(totalFixos);
-    if (elCustoHora) elCustoHora.textContent = formatCurrency(custoFixoHora);
-    const modalTotal = document.getElementById('modal-total-custos-fixos');
-    const modalCustoHora = document.getElementById('modal-custo-fixo-hora');
-    if (modalTotal) modalTotal.textContent = formatCurrency(totalFixos);
-    if (modalCustoHora) modalCustoHora.textContent = formatCurrency(custoFixoHora);
 
-    const custoMaquinas = currentBudgetMachines.reduce((sum, m) => sum + (m.timeMinutes / 60) * m.costPerHour, 0);
+    const custoMaquinasBase = currentBudgetMachines.reduce((sum, m) => sum + (m.timeMinutes / 60) * getBudgetMachineCostPerHour(m), 0);
+    const custoMateriaisInsumos = currentBudgetMaterials.reduce((sum, m) => sum + m.quantity * m.unitCost, 0);
+    const custoFilamento = currentBudgetFilaments.reduce((sum, f) => sum + (f.weight / 1000) * f.priceKg, 0);
+    const custoMOGrafica = (tempoGasto / 60) * valorHora;
+    const custoFixoGrafica = custoFixoHora * (tempoGasto / 60);
 
-    let custoMateriais, custoMO, custoTotal, precoSugerido, custoFixo, precoFinal;
+    let custoMateriais, custoMaquinas, custoMO, custoFixo, custoTotal, custoROI = 0;
 
-    function calcGrafica() {
-        custoMateriais = currentBudgetMaterials.reduce((sum, m) => sum + m.quantity * m.unitCost, 0);
-        custoMO = (tempoGasto / 60) * valorHora;
-        custoFixo = custoFixoHora * (tempoGasto / 60);
-        return custoMateriais + custoMaquinas + custoMO + custoFixo;
-    }
-
-    function calc3d() {
-        let custoFilamento = currentBudgetFilaments.reduce((sum, f) => sum + (f.weight / 1000) * f.priceKg, 0);
+    if (baseModoCalc === 'impressao3d' || baseModoCalc === 'misto') {
         const tempoImpressao = getTempoImpressaoMin();
         const taxaFalhas = parseFloat(document.getElementById('orc-falhas').value) || 0;
         const taxaAcabamento = parseFloat(document.getElementById('orc-acabamento').value) || 0;
@@ -9240,95 +9529,58 @@ function calculateBudget() {
         const roiMeses = parseFloat(document.getElementById('orc-roi-meses').value) || 1;
         const maquinasAtivas = parseFloat(document.getElementById('orc-maquinas-ativas').value) || 1;
         const custoFixo3D = parseFloat(document.getElementById('orc-custo-fixo-3d').value) || 0;
-        const precoLuz3D = parseFloat(document.getElementById('orc-preco-luz').value) || 0;
         const horasDia3d = parseFloat(document.getElementById('orc-horas-dia-3d').value) || 8;
         const diasMes3d = parseFloat(document.getElementById('orc-dias-mes-3d').value) || 22;
-
-        const custoFalhas = custoFilamento * (taxaFalhas / 100);
-        const custoAcabamento = custoFilamento * (taxaAcabamento / 100);
-        const custoFixacaoTotal = custoFixacao;
-
-        let custoROI = 0;
         const horasMes3dCalc = horasDia3d * diasMes3d;
-        if (roiMeses > 0 && maquinasAtivas > 0) {
-            currentBudgetMachines.forEach(m => {
-                const machineObj = m.machineIndex !== undefined ? machines[m.machineIndex] : machines.find(mac => mac.name === m.name);
-                if (machineObj && machineObj.machineValue) {
-                    const roiPorHora = machineObj.machineValue / (roiMeses * horasMes3dCalc / maquinasAtivas);
-                    custoROI += roiPorHora * (m.timeMinutes / 60);
-                }
-            });
-        }
 
-        const custoFixoHora3d = horasMes3dCalc > 0 ? (custoFixo3D + precoLuz3D) / horasMes3dCalc : 0;
-        const custoMateriaisInsumos = currentBudgetMaterials.reduce((sum, m) => sum + m.quantity * m.unitCost, 0);
-        custoMateriais = custoFilamento + custoMateriaisInsumos;
-        custoMO = 0;
-        custoFixo = custoFixoHora3d * (tempoImpressao / 60);
-        return custoMateriais + custoMaquinas + custoFalhas + custoAcabamento + custoFixacaoTotal + custoROI + custoFixo;
-    }
-
-    if (baseModoCalc === 'impressao3d') {
-        const total3d = calc3d();
-        custoTotal = total3d;
-        precoSugerido = calcPrecoSugerido(total3d, margem, taxa, taxaFixa, isMp);
-    } else if (baseModoCalc === 'misto') {
-        const custoMateriaisGrafica = currentBudgetMaterials.reduce((sum, m) => sum + m.quantity * m.unitCost, 0);
-        const custoMOGrafica = (tempoGasto / 60) * valorHora;
-        const totalGrafica = custoMateriaisGrafica + custoMOGrafica;
-
-        const tempoImpressao = getTempoImpressaoMin();
-        const taxaFalhas = parseFloat(document.getElementById('orc-falhas').value) || 0;
-        const taxaAcabamento = parseFloat(document.getElementById('orc-acabamento').value) || 0;
-        const custoFixacao = parseFloat(document.getElementById('orc-fixacao').value) || 0;
-        const roiMeses = parseFloat(document.getElementById('orc-roi-meses').value) || 1;
-        const maquinasAtivas = parseFloat(document.getElementById('orc-maquinas-ativas').value) || 1;
-
-        let custoFilamento = currentBudgetFilaments.reduce((sum, f) => sum + (f.weight / 1000) * f.priceKg, 0);
         const custoFalhas = custoFilamento * (taxaFalhas / 100);
         const custoAcabamento = custoFilamento * (taxaAcabamento / 100);
         const custoFixacaoTotal = custoFixacao;
 
-        let custoROI = 0;
-        const horasDia3dMisto = parseFloat(document.getElementById('orc-horas-dia-3d').value) || 8;
-        const diasMes3dMisto = parseFloat(document.getElementById('orc-dias-mes-3d').value) || 22;
-        const horasMes3dCalc = horasDia3dMisto * diasMes3dMisto;
         if (roiMeses > 0 && maquinasAtivas > 0) {
             currentBudgetMachines.forEach(m => {
-                const machineObj = m.machineIndex !== undefined ? machines[m.machineIndex] : machines.find(mac => mac.name === m.name);
+                const machineObj = findMachineForBudgetItem(m);
                 if (machineObj && machineObj.machineValue) {
                     const roiPorHora = machineObj.machineValue / (roiMeses * horasMes3dCalc / maquinasAtivas);
-                    custoROI += roiPorHora * (m.timeMinutes / 60);
+                    const minRaw = parseFloat(m.timeMinutes) || 0;
+                    const minMaq = minRaw > 0 ? minRaw : tempoImpressao;
+                    custoROI += roiPorHora * (minMaq / 60);
                 }
             });
         }
 
-        const custoFixo3D = parseFloat(document.getElementById('orc-custo-fixo-3d').value) || 0;
-        const precoLuz3D = parseFloat(document.getElementById('orc-preco-luz').value) || 0;
-        const custoFixoHora3d = horasMes3dCalc > 0 ? (custoFixo3D + precoLuz3D) / horasMes3dCalc : 0;
-        const custoFixoGrafica = custoFixoHora * (tempoGasto / 60);
-        const custoFixoImpressao = custoFixoHora3d * (tempoImpressao / 60);
+        const custoFixoHora3d = horasMes3dCalc > 0 ? custoFixo3D / horasMes3dCalc : 0;
+        const custoEnergia3d = getOrcamento3DEnergyCost(tempoImpressao);
+        const custoFixoImpressao = custoFixoHora3d * (tempoImpressao / 60) + custoEnergia3d;
 
-        custoMateriais = custoFilamento + custoMateriaisGrafica;
-        custoMO = custoMOGrafica;
-        custoFixo = custoFixoGrafica + custoFixoImpressao;
-        const totalMisto = custoMateriaisGrafica + custoMOGrafica + custoFilamento + custoMaquinas + custoFalhas + custoAcabamento + custoFixacaoTotal + custoROI + custoFixo;
-        custoTotal = totalMisto;
-        precoSugerido = calcPrecoSugerido(totalMisto, margem, taxa, taxaFixa, isMp);
+        custoMateriais = custoFilamento + custoMateriaisInsumos + custoFalhas + custoAcabamento + custoFixacaoTotal;
+        custoMaquinas = custoMaquinasBase + custoROI;
+        custoMO = baseModoCalc === 'impressao3d' ? 0 : custoMOGrafica;
+        custoFixo = baseModoCalc === 'impressao3d' ? custoFixoImpressao : (custoFixoGrafica + custoFixoImpressao);
+        custoTotal = custoMateriais + custoMaquinas + custoMO + custoFixo;
     } else {
-        const totalGrafica = calcGrafica();
-        custoTotal = totalGrafica;
-        precoSugerido = calcPrecoSugerido(totalGrafica, margem, taxa, taxaFixa, isMp);
+        custoMateriais = custoMateriaisInsumos;
+        custoMaquinas = custoMaquinasBase;
+        custoMO = custoMOGrafica;
+        custoFixo = custoFixoGrafica;
+        custoTotal = custoMateriais + custoMaquinas + custoMO + custoFixo;
     }
 
+    const precoSugerido = calcPrecoSugerido(custoTotal, margem, taxa, taxaFixa, isMp);
     const precoFinalInput = document.getElementById('orc-result-preco-final');
     const rawVal = precoFinalInput ? precoFinalInput.value.replace(',', '.') : '';
-    if (orcPrecoFinalChanged && precoFinalInput && rawVal !== '' && !isNaN(parseFloat(rawVal))) {
-        precoFinal = parseFloat(rawVal);
+    let precoFinal;
+    if (updatePrecoFinalInput) {
+        if (orcPrecoFinalChanged && precoFinalInput && rawVal !== '' && !isNaN(parseFloat(rawVal))) {
+            precoFinal = parseFloat(rawVal);
+        } else {
+            precoFinal = 0;
+            if (precoFinalInput) precoFinalInput.value = '0';
+        }
     } else {
-        precoFinal = 0;
-        if (precoFinalInput) precoFinalInput.value = '0';
+        precoFinal = precoFinalInput && rawVal !== '' && !isNaN(parseFloat(rawVal)) ? parseFloat(rawVal) : precoSugerido;
     }
+
     const precoBaseMp = precoFinal > 0 ? precoFinal : precoSugerido;
     const custoMarketplace = isMp ? (precoBaseMp * taxa / 100 + taxaFixa) : 0;
     const custoComTaxa = custoTotal + custoMarketplace;
@@ -9341,21 +9593,62 @@ function calculateBudget() {
     const markupFator = custoTotal > 0 ? (lucro / custoTotal) * 100 : 0;
     const margemLucro = valorRecebido > 0 ? (lucro / valorRecebido) * 100 : 0;
 
-    document.getElementById('orc-result-materiais').textContent = formatCurrency(custoMateriais);
-    document.getElementById('orc-result-maquinas').textContent = formatCurrency(custoMaquinas);
-    document.getElementById('orc-result-mo').textContent = formatCurrency(custoMO);
-    document.getElementById('orc-result-fixo').textContent = formatCurrency(custoFixo);
-    document.getElementById('orc-result-marketplace').textContent = formatCurrency(custoMarketplace);
-    document.getElementById('orc-result-custo-total').textContent = formatCurrency(custoComTaxa);
-    document.getElementById('orc-result-preco-sugerido').textContent = formatCurrency(precoSugerido);
-    document.getElementById('orc-result-valor-recebido').textContent = formatCurrency(valorRecebido);
-    document.getElementById('orc-result-lucro').textContent = formatCurrency(lucro);
-    document.getElementById('orc-result-custo-unidade').textContent = formatCurrency(custoUnidade);
-    document.getElementById('orc-result-venda-unidade').textContent = formatCurrency(vendaUnidade);
-    document.getElementById('orc-result-lucro-unidade').textContent = formatCurrency(lucroUnidade);
-    document.getElementById('orc-result-markup').textContent = markupFator.toFixed(2) + '%';
-    document.getElementById('orc-result-margem').textContent = margemLucro.toFixed(2) + '%';
-    setBaseCalculoLojista({ qtd, custoTotal, custoExibido: custoComTaxa, precoExibido: precoExibido, precoSugerido, taxa, taxaFixa, isMp });
+    return {
+        qtd, tempoGasto, valorHora, margem, modo, baseModoCalc, isMp, taxa, taxaFixa,
+        aluguel, internet, mei, outros, horasDia, diasMes, totalFixos, custoFixoHora,
+        custoMateriais, custoMaquinas, custoMO, custoFixo, custoTotal, precoSugerido,
+        precoFinal, precoBaseMp, custoMarketplace, custoComTaxa, valorRecebido, lucro,
+        custoUnidade, vendaUnidade, lucroUnidade, precoExibido, markupFator, margemLucro
+    };
+}
+
+function refreshOrcamentoMachineRowsDisplay() {
+    const tbody = document.getElementById('orc-maquinas-body');
+    if (!tbody) return;
+    tbody.querySelectorAll('tr.orc-machine-row').forEach(row => {
+        const idx = parseInt(row.dataset.index);
+        const mac = currentBudgetMachines[idx];
+        if (!mac) return;
+        const unitCost = getBudgetMachineCostPerHour(mac);
+        const cost = (mac.timeMinutes / 60) * unitCost;
+        const unitCell = row.querySelector('.orc-unit-cost');
+        const subtotalCell = row.querySelector('.orc-subtotal');
+        if (unitCell) unitCell.textContent = formatCurrency(unitCost);
+        if (subtotalCell) subtotalCell.textContent = formatCurrency(cost);
+    });
+    const totalMaquinas = currentBudgetMachines.reduce((s, m) => s + (m.timeMinutes / 60) * getBudgetMachineCostPerHour(m), 0);
+    const totalEl = document.getElementById('orc-total-maquinas');
+    if (totalEl) totalEl.textContent = formatCurrency(totalMaquinas);
+}
+
+function calculateBudget() {
+    const c = computeBudgetCosts(true);
+    const elTotal = document.getElementById('orc-total-custos-fixos');
+    const elCustoHora = document.getElementById('orc-custo-fixo-hora');
+    if (elTotal) elTotal.textContent = formatCurrency(c.totalFixos);
+    if (elCustoHora) elCustoHora.textContent = formatCurrency(c.custoFixoHora);
+    const modalTotal = document.getElementById('modal-total-custos-fixos');
+    const modalCustoHora = document.getElementById('modal-custo-fixo-hora');
+    if (modalTotal) modalTotal.textContent = formatCurrency(c.totalFixos);
+    if (modalCustoHora) modalCustoHora.textContent = formatCurrency(c.custoFixoHora);
+
+    refreshOrcamentoMachineRowsDisplay();
+
+    document.getElementById('orc-result-materiais').textContent = formatCurrency(c.custoMateriais);
+    document.getElementById('orc-result-maquinas').textContent = formatCurrency(c.custoMaquinas);
+    document.getElementById('orc-result-mo').textContent = formatCurrency(c.custoMO);
+    document.getElementById('orc-result-fixo').textContent = formatCurrency(c.custoFixo);
+    document.getElementById('orc-result-marketplace').textContent = formatCurrency(c.custoMarketplace);
+    document.getElementById('orc-result-custo-total').textContent = formatCurrency(c.custoComTaxa);
+    document.getElementById('orc-result-preco-sugerido').textContent = formatCurrency(c.precoSugerido);
+    document.getElementById('orc-result-valor-recebido').textContent = formatCurrency(c.valorRecebido);
+    document.getElementById('orc-result-lucro').textContent = formatCurrency(c.lucro);
+    document.getElementById('orc-result-custo-unidade').textContent = formatCurrency(c.custoUnidade);
+    document.getElementById('orc-result-venda-unidade').textContent = formatCurrency(c.vendaUnidade);
+    document.getElementById('orc-result-lucro-unidade').textContent = formatCurrency(c.lucroUnidade);
+    document.getElementById('orc-result-markup').textContent = c.markupFator.toFixed(2) + '%';
+    document.getElementById('orc-result-margem').textContent = c.margemLucro.toFixed(2) + '%';
+    setBaseCalculoLojista({ qtd: c.qtd, custoTotal: c.custoTotal, custoExibido: c.custoComTaxa, precoExibido: c.precoExibido, precoSugerido: c.precoSugerido, taxa: c.taxa, taxaFixa: c.taxaFixa, isMp: c.isMp });
 }
 
 function renderOrcamentoSelectList(filter) {
@@ -9561,112 +9854,32 @@ async function saveBudget() {
     const precoKit = isKit ? precoFinalVal : 0;
     const finalProduto = isKit ? 'KIT - ' + produto : produto;
 
-    const qtd = parseFloat(document.getElementById('orc-quantidade').value) || 1;
+    const c = computeBudgetCosts(false);
+    const qtd = c.qtd;
     const data = document.getElementById('orc-data').value || localDateString();
-    const tempoGasto = parseFloat(document.getElementById('orc-tempo-gasto').value) || 0;
-    const valorHora = parseFloat(document.getElementById('orc-valor-hora').value) || 0;
-    const margem = parseFloat(document.getElementById('orc-margem').value) || 0;
+    const tempoGasto = c.tempoGasto;
+    const valorHora = c.valorHora;
+    const margem = c.margem;
     const taxa = parseFloat(document.getElementById('orc-taxa-plataforma').value) || 0;
     const taxaFixa = parseFloat(document.getElementById('orc-taxa-fixa').value) || 0;
-    const aluguel = parseFloat(document.getElementById('orc-aluguel').value) || 0;
-    const internet = parseFloat(document.getElementById('orc-internet').value) || 0;
-    const mei = parseFloat(document.getElementById('orc-mei').value) || 0;
-    const outros = parseFloat(document.getElementById('orc-outros').value) || 0;
-    const horasDia = parseFloat(document.getElementById('orc-horas-dia').value) || 1;
-    const diasMes = parseFloat(document.getElementById('orc-dias-mes').value) || 1;
-
-    const totalFixos = aluguel + internet + mei + outros;
-    const custoFixoHora = totalFixos / (horasDia * diasMes);
-    const modo = document.getElementById('orc-modo-calculo').value;
-    const baseModoCalc2 = getBaseMode(modo);
-    const isMp = isMarketplaceMode(modo);
-    let custoMateriais, custoMaquinas, custoMO, custoFixo, custoTotal, precoSugerido;
-    if (baseModoCalc2 === 'impressao3d') {
-        const custoMaquinasLoc = currentBudgetMachines.reduce((sum, m) => sum + (m.timeMinutes / 60) * m.costPerHour, 0);
-        const custoFilamento = currentBudgetFilaments.reduce((sum, f) => sum + (f.weight / 1000) * f.priceKg, 0);
-        const tempoImpressao = getTempoImpressaoMin();
-        const taxaFalhas = parseFloat(document.getElementById('orc-falhas').value) || 0;
-        const taxaAcabamento = parseFloat(document.getElementById('orc-acabamento').value) || 0;
-        const custoFixacao = parseFloat(document.getElementById('orc-fixacao').value) || 0;
-        const roiMeses = parseFloat(document.getElementById('orc-roi-meses').value) || 1;
-        const maquinasAtivas = parseFloat(document.getElementById('orc-maquinas-ativas').value) || 1;
-        const custoFixo3D = parseFloat(document.getElementById('orc-custo-fixo-3d').value) || 0;
-        const precoLuz3D = parseFloat(document.getElementById('orc-preco-luz').value) || 0;
-        const horasDia3d = parseFloat(document.getElementById('orc-horas-dia-3d').value) || 8;
-        const diasMes3d = parseFloat(document.getElementById('orc-dias-mes-3d').value) || 22;
-        const horasMes3dCalc = horasDia3d * diasMes3d;
-        const custoFalhas = custoFilamento * (taxaFalhas / 100);
-        const custoAcabamento = custoFilamento * (taxaAcabamento / 100);
-        const custoFixacaoTotal = custoFixacao;
-        let custoROI = 0;
-        if (roiMeses > 0 && maquinasAtivas > 0) {
-            currentBudgetMachines.forEach(m => {
-                const machineObj = m.machineIndex !== undefined ? machines[m.machineIndex] : machines.find(mac => mac.name === m.name);
-                if (machineObj && machineObj.machineValue) {
-                    const roiPorHora = machineObj.machineValue / (roiMeses * horasMes3dCalc / maquinasAtivas);
-                    custoROI += roiPorHora * (m.timeMinutes / 60);
-                }
-            });
-        }
-        const custoFixoHora3d = horasMes3dCalc > 0 ? (custoFixo3D + precoLuz3D) / horasMes3dCalc : 0;
-        const custoMateriaisInsumos = currentBudgetMaterials.reduce((sum, m) => sum + m.quantity * m.unitCost, 0);
-        custoMateriais = custoFilamento + custoMateriaisInsumos;
-        custoMaquinas = custoMaquinasLoc;
-        custoMO = 0;
-        custoFixo = custoFixoHora3d * (tempoImpressao / 60);
-        custoTotal = custoMateriais + custoMaquinas + custoFalhas + custoAcabamento + custoFixacaoTotal + custoROI + custoFixo;
-        precoSugerido = taxa >= 100 ? 0 : (custoTotal * (1 + margem / 100) + taxaFixa) / (1 - taxa / 100);
-    } else if (baseModoCalc2 === 'misto') {
-        const custoMateriaisGrafica = currentBudgetMaterials.reduce((sum, m) => sum + m.quantity * m.unitCost, 0);
-        const custoMOGrafica = (tempoGasto / 60) * valorHora;
-        const custoFilamento = currentBudgetFilaments.reduce((sum, f) => sum + (f.weight / 1000) * f.priceKg, 0);
-        const tempoImpressao = getTempoImpressaoMin();
-        const taxaFalhas = parseFloat(document.getElementById('orc-falhas').value) || 0;
-        const taxaAcabamento = parseFloat(document.getElementById('orc-acabamento').value) || 0;
-        const custoFixacao = parseFloat(document.getElementById('orc-fixacao').value) || 0;
-        const roiMeses = parseFloat(document.getElementById('orc-roi-meses').value) || 1;
-        const maquinasAtivas = parseFloat(document.getElementById('orc-maquinas-ativas').value) || 1;
-        const custoFixo3D = parseFloat(document.getElementById('orc-custo-fixo-3d').value) || 0;
-        const precoLuz3D = parseFloat(document.getElementById('orc-preco-luz').value) || 0;
-        const horasDia3d = parseFloat(document.getElementById('orc-horas-dia-3d').value) || 8;
-        const diasMes3d = parseFloat(document.getElementById('orc-dias-mes-3d').value) || 22;
-        const horasMes3dCalc = horasDia3d * diasMes3d;
-        const custoFalhas = custoFilamento * (taxaFalhas / 100);
-        const custoAcabamento = custoFilamento * (taxaAcabamento / 100);
-        const custoFixacaoTotal = custoFixacao;
-        let custoROI = 0;
-        if (roiMeses > 0 && maquinasAtivas > 0) {
-            currentBudgetMachines.forEach(m => {
-                const machineObj = m.machineIndex !== undefined ? machines[m.machineIndex] : machines.find(mac => mac.name === m.name);
-                if (machineObj && machineObj.machineValue) {
-                    const roiPorHora = machineObj.machineValue / (roiMeses * horasMes3dCalc / maquinasAtivas);
-                    custoROI += roiPorHora * (m.timeMinutes / 60);
-                }
-            });
-        }
-        const custoFixoHora3d = horasMes3dCalc > 0 ? (custoFixo3D + precoLuz3D) / horasMes3dCalc : 0;
-        const custoFixoGrafica = custoFixoHora * (tempoGasto / 60);
-        const custoFixoImpressao = custoFixoHora3d * (tempoImpressao / 60);
-        const custoMaquinasLoc = currentBudgetMachines.reduce((sum, m) => sum + (m.timeMinutes / 60) * m.costPerHour, 0);
-        custoMateriais = custoFilamento + custoMateriaisGrafica;
-        custoMaquinas = custoMaquinasLoc;
-        custoMO = custoMOGrafica;
-        custoFixo = custoFixoGrafica + custoFixoImpressao;
-        custoTotal = custoMateriaisGrafica + custoMOGrafica + custoFilamento + custoMaquinas + custoFalhas + custoAcabamento + custoFixacaoTotal + custoROI + custoFixo;
-        precoSugerido = calcPrecoSugerido(custoTotal, margem, taxa, taxaFixa, isMp);
-    } else {
-        custoMateriais = currentBudgetMaterials.reduce((sum, m) => sum + m.quantity * m.unitCost, 0);
-        custoMaquinas = currentBudgetMachines.reduce((sum, m) => sum + (m.timeMinutes / 60) * m.costPerHour, 0);
-        custoMO = (tempoGasto / 60) * valorHora;
-        custoFixo = custoFixoHora * (tempoGasto / 60);
-        custoTotal = custoMateriais + custoMaquinas + custoMO + custoFixo;
-        precoSugerido = calcPrecoSugerido(custoTotal, margem, taxa, taxaFixa, isMp);
-    }
-    const rawVal = precoFinalInput ? precoFinalInput.value.replace(',', '.') : '';
-    const precoFinalCalc = precoFinalInput && rawVal !== '' && !isNaN(parseFloat(rawVal)) ? parseFloat(rawVal) : precoSugerido;
-    const precoFinal = isKit ? precoKit : precoFinalCalc;
+    const aluguel = c.aluguel;
+    const internet = c.internet;
+    const mei = c.mei;
+    const outros = c.outros;
+    const horasDia = c.horasDia;
+    const diasMes = c.diasMes;
+    const modo = c.modo;
+    const baseModoCalc2 = c.baseModoCalc;
+    const isMp = c.isMp;
+    const custoMateriais = c.custoMateriais;
+    const custoMaquinas = c.custoMaquinas;
+    const custoMO = c.custoMO;
+    const custoFixo = c.custoFixo;
+    const custoTotal = c.custoTotal;
+    const precoSugerido = c.precoSugerido;
+    const precoFinal = isKit ? precoKit : c.precoFinal;
     const precoBaseMp = precoFinal > 0 ? precoFinal : precoSugerido;
-    const custoMarketplace = isMp ? (precoBaseMp * taxa / 100 + taxaFixa) : 0;
+    const custoMarketplace = isMp ? (precoBaseMp * c.taxa / 100 + c.taxaFixa) : 0;
     const valorRecebido = precoBaseMp - custoMarketplace;
     const lucro = valorRecebido - custoTotal;
 
@@ -9708,7 +9921,7 @@ async function saveBudget() {
         horasDia3d: parseFloat(document.getElementById('orc-horas-dia-3d').value) || 8,
         diasMes3d: parseFloat(document.getElementById('orc-dias-mes-3d').value) || 22,
         materials: JSON.parse(JSON.stringify(currentBudgetMaterials)),
-        machines: JSON.parse(JSON.stringify(currentBudgetMachines)),
+        machines: currentBudgetMachines.map(m => ({ ...m, costPerHour: getBudgetMachineCostPerHour(m) })),
         custoMateriais, custoMaquinas, custoMO, custoFixo, custoTotal,
         custoMarketplace, custoComTaxa: custoTotal + custoMarketplace,
         valorRecebido: precoFinal - custoMarketplace,
@@ -9979,6 +10192,12 @@ function getFormState() {
         document.getElementById('orc-falhas')?.value || '',
         document.getElementById('orc-acabamento')?.value || '',
         document.getElementById('orc-fixacao')?.value || '',
+        document.getElementById('orc-roi-meses')?.value || '',
+        document.getElementById('orc-maquinas-ativas')?.value || '',
+        document.getElementById('orc-custo-fixo-3d')?.value || '',
+        document.getElementById('orc-preco-luz')?.value || '',
+        document.getElementById('orc-horas-dia-3d')?.value || '',
+        document.getElementById('orc-dias-mes-3d')?.value || '',
         document.getElementById('orc-kit-check')?.checked || false,
         JSON.stringify(getCanalVendaFormData()),
     ];

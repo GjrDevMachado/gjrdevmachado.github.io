@@ -9514,7 +9514,7 @@ function computeBudgetCosts(updatePrecoFinalInput = false) {
         if (baseModoCalc === 'impressao3d') {
             custoMaquinas = 0;
             custoMO = 0;
-            custoFixo = horaMaquinaImpressoras * (tempoImpressao / 60);
+            custoFixo = (custoFixoHora + horaMaquinaImpressoras) * (tempoImpressao / 60);
         } else {
             custoMaquinas = custoMaquinasBase;
             custoMO = custoMOGrafica;

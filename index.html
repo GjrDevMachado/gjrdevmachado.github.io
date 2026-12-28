@@ -2108,7 +2108,7 @@
                     <label class="font-medium">Hora Maquina Impressoras</label>
                     <input type="number" id="orc-hora-maquina-impressoras" value="0" min="0" step="0.01" title="Valor em R$ por hora de impressão 3D" class="w-28 border rounded p-2 text-right bg-[var(--bg-tertiary)]">
                 </div>
-                <p class="text-xs text-[var(--text-tertiary)]">Valor por hora das impressoras (R$/h). Entra no Custo Fixo somente no modo Impressão 3D, multiplicado pelas horas de impressão.</p>
+                <p class="text-xs text-[var(--text-tertiary)]">Valor por hora das impressoras (R$/h). No modo Impressão 3D soma-se aos demais custos fixos horários, pelas horas de impressão. Não entra no modo Gráfica.</p>
             </div>
             <div class="flex justify-end mt-6">
                 <button class="close-modal-btn px-6 py-2 rounded bg-[var(--primary-600)] text-white">Fechar</button>
@@ -2195,6 +2195,6 @@
 <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-<script src="script.js?v=20261228-hora-maquina-impressoras"></script>
+<script src="script.js?v=20261228-hora-maquina-com-fixos"></script>
 </body>
 </html>

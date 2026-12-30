@@ -93,7 +93,7 @@ function loadFeiraCostsFromLocal() {
 }
 
 async function loadFeiraCosts() {
-    // carrega do banco; fallback local se tabela n?o existir
+    // carrega do banco; fallback local se tabela não existir
     try {
         const { data, error } = await supabaseClient.from('custos_eventos').select('*').order('data_inicio', { ascending: false }).order('id', { ascending: false });
         if (error) throw error;
@@ -343,19 +343,26 @@ function renderOrderCustomerSelect() {
 }
 
 let editingOrderId = null;
+let isResettingOrderForm = false;
 
 function resetOrderForm() {
-    editingOrderId = null;
-    const form = document.getElementById('order-form');
-    if (form) form.reset();
-    const entry = document.getElementById('order-entry-date');
-    if (entry) entry.value = new Date().toISOString().slice(0,10);
-    const submitBtn = document.getElementById('order-submit-btn');
-    if (submitBtn) submitBtn.innerHTML = '<i class="fas fa-save mr-1"></i>Salvar Pedido';
-    const cancelBtn = document.getElementById('order-cancel-edit-btn');
-    if (cancelBtn) cancelBtn.classList.add('hidden');
-    const title = document.getElementById('order-form-title');
-    if (title) title.innerHTML = '<i class="fas fa-plus-circle text-[var(--primary-600)] mr-2"></i>Novo Pedido / Orçamento';
+    if (isResettingOrderForm) return;
+    isResettingOrderForm = true;
+    try {
+        editingOrderId = null;
+        const form = document.getElementById('order-form');
+        if (form) form.reset();
+        const entry = document.getElementById('order-entry-date');
+        if (entry) entry.value = new Date().toISOString().slice(0,10);
+        const submitBtn = document.getElementById('order-submit-btn');
+        if (submitBtn) submitBtn.innerHTML = '<i class="fas fa-save mr-1"></i>Salvar Pedido';
+        const cancelBtn = document.getElementById('order-cancel-edit-btn');
+        if (cancelBtn) cancelBtn.classList.add('hidden');
+        const title = document.getElementById('order-form-title');
+        if (title) title.innerHTML = '<i class="fas fa-plus-circle text-[var(--primary-600)] mr-2"></i>Novo Pedido / Orçamento';
+    } finally {
+        isResettingOrderForm = false;
+    }
 }
 
 function openEditOrder(orderId) {
@@ -1314,7 +1321,7 @@ function renderProductEditList(filter = '') {
 function renderCart() {
     const cartItems = document.getElementById('cart-items');
     if (!cartItems) return;
-    if (cart.items.length === 0) { cartItems.innerHTML = '<p class="text-center text-[var(--text-secondary)] mt-8">O caixa est? vazio.</p>'; }
+    if (cart.items.length === 0) { cartItems.innerHTML = '<p class="text-center text-[var(--text-secondary)] mt-8">O caixa está vazio.</p>'; }
     else {
         cartItems.innerHTML = '';
         cart.items.forEach((item, index) => {
@@ -5455,7 +5462,7 @@ function populateDrePeriodSelectors() {
     const prevMonth = monthSel.value;
     const prevYear = yearSel.value;
 
-    const monthNames = ['Janeiro','Fevereiro','Mar?o','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+    const monthNames = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
     monthSel.innerHTML = monthNames.map((n, i) => `<option value="${i}">${n}</option>`).join('');
 
     const years = new Set([currentYear, currentYear - 1, currentYear + 1]);
@@ -5520,7 +5527,7 @@ function renderDREFeiraList(rangeStart, rangeEnd, feiraFilter = '') {
     let items = getFeiraCostsInRange(rangeStart, rangeEnd);
     if (feiraFilter) items = items.filter(f => String(f.nome || '').trim().toLowerCase() === String(feiraFilter).trim().toLowerCase());
     if (items.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="10" class="p-3 text-center text-gray-500">Nenhum custo de evento lan?ado no per?odo/filtro.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="10" class="p-3 text-center text-gray-500">Nenhum custo de evento lançado no período/filtro.</td></tr>';
         return;
     }
     tbody.innerHTML = items.map(f => {
@@ -5665,8 +5672,8 @@ async function handleAddFeiraCost(e) {
         outros = sumBy('outros');
     }
     if (!date || !nome) { showToast('Informe data inicial e nome do evento.', 'error'); return; }
-    if (endDate && endDate < date) { showToast('Data fim n?o pode ser menor que a data in?cio.', 'error'); return; }
-    if ([pagamento, alimentacao, deslocamento, outros].some(v => v < 0)) { showToast('Valores inv?lidos.', 'error'); return; }
+    if (endDate && endDate < date) { showToast('Data fim não pode ser menor que a data início.', 'error'); return; }
+    if ([pagamento, alimentacao, deslocamento, outros].some(v => v < 0)) { showToast('Valores inválidos.', 'error'); return; }
     if ((pagamento + alimentacao + deslocamento + outros) <= 0) { showToast('Informe ao menos um custo do evento.', 'error'); return; }
 
     const payload = {
@@ -5702,7 +5709,7 @@ async function handleAddFeiraCost(e) {
             } catch (itemErr) {
                 console.error('Erro ao salvar itens de custo de evento:', itemErr);
                 savedItens = itens.map((i, idx) => ({ ...i, id: `local-${Date.now()}-${idx}` }));
-                showToast('Evento salvo, mas os itens detalhados n?o foram gravados no banco.', 'error');
+                showToast('Evento salvo, mas os itens detalhados não foram gravados no banco.', 'error');
             }
         }
         const saved = normalizeFeiraCost({ ...savedEvent, itens: savedItens });
@@ -5736,7 +5743,7 @@ async function deleteFeiraCost(id) {
         feiraCosts = (feiraCosts || []).filter(f => String(f.id) !== String(id));
         saveFeiraCosts();
         renderDREDashboard();
-        showToast('Custo de evento exclu?do.', 'success');
+        showToast('Custo de evento excluído.', 'success');
     } catch (err) {
         console.error('Erro ao excluir custo de evento:', err);
         showToast('Erro ao excluir no banco.', 'error');
@@ -5749,14 +5756,14 @@ function renderDREDashboard() {
     populateDreFeiraFilterOptions(document.getElementById('dre-feira-filter')?.value || '');
     populateDreClienteFilterOptions(document.getElementById('dre-cliente-filter')?.value || '');
     const { month, year, startDate, endDate, feiraFilter, clienteFilter, customRange } = getDreSelectedRange();
-    const monthNames = ['Janeiro','Fevereiro','Mar?o','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+    const monthNames = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
     const periodLabel = document.getElementById('dre-period-label');
     if (periodLabel) {
         const base = customRange
             ? `${startDate.toLocaleDateString('pt-BR')} a ${endDate.toLocaleDateString('pt-BR')}`
             : `${monthNames[month]}/${year}`;
         const clienteNome = clienteFilter ? (customers.find(c => String(c.id) === String(clienteFilter))?.name || 'Cliente') : '';
-        periodLabel.textContent = [base, feiraFilter || null, clienteNome || null].filter(Boolean).join(' ? ');
+        periodLabel.textContent = [base, feiraFilter || null, clienteNome || null].filter(Boolean).join(' • ');
     }
 
     const inRange = (dateValue) => {
@@ -5799,12 +5806,12 @@ function renderDREDashboard() {
     const setText = (id, value) => { const el = document.getElementById(id); if (el) el.textContent = value; };
     setText('dre-receita-bruta', formatCurrency(receitaBruta));
     setText('dre-receita-detalhe', clienteFilter
-        ? `PDV ${formatCurrency(receitaPdv)} (filtro por cliente; servi?os/revenda sem v?nculo de cliente ocultos)`
-        : `PDV ${formatCurrency(receitaPdv)} ? Servi?os ${formatCurrency(receitaServicos)} ? Revenda ${formatCurrency(receitaRevenda)}`);
+        ? `PDV ${formatCurrency(receitaPdv)} (filtro por cliente; serviços/revenda sem vínculo de cliente ocultos)`
+        : `PDV ${formatCurrency(receitaPdv)} • Serviços ${formatCurrency(receitaServicos)} • Revenda ${formatCurrency(receitaRevenda)}`);
     setText('dre-custos-totais', formatCurrency(custosTotais));
     setText('dre-custos-detalhe', clienteFilter
-        ? `Produtos ${formatCurrency(custoProdutosVendidos)} ? Eventos ${formatCurrency(despesaFeirasTotal)} ? Servi?os/Revenda ocultos no filtro por cliente`
-        : `Produtos ${formatCurrency(custoProdutosVendidos)} ? Servi?os ${formatCurrency(custoServicos)} ? Revenda ${formatCurrency(custoRevenda)} ? Eventos ${formatCurrency(despesaFeirasTotal)}`);
+        ? `Produtos ${formatCurrency(custoProdutosVendidos)} • Eventos ${formatCurrency(despesaFeirasTotal)} • Serviços/Revenda ocultos no filtro por cliente`
+        : `Produtos ${formatCurrency(custoProdutosVendidos)} • Serviços ${formatCurrency(custoServicos)} • Revenda ${formatCurrency(custoRevenda)} • Eventos ${formatCurrency(despesaFeirasTotal)}`);
     const lucroEl = document.getElementById('dre-lucro-liquido');
     if (lucroEl) {
         lucroEl.textContent = formatCurrency(lucroLiquido);
@@ -5812,19 +5819,19 @@ function renderDREDashboard() {
     }
     setText('dre-margem-liquida', `Margem: ${margem.toFixed(1)}%`);
     setText('dre-feiras-total', formatCurrency(despesaFeirasTotal));
-    setText('dre-feiras-detalhe', `Evento ${formatCurrency(despesaFeirasPagamento)} ? Alimenta??o ${formatCurrency(despesaFeirasAlimentacao)} ? Deslocamento ${formatCurrency(despesaFeirasDeslocamento)} ? Outros ${formatCurrency(despesaFeirasOutros)}`);
+    setText('dre-feiras-detalhe', `Evento ${formatCurrency(despesaFeirasPagamento)} • Alimentação ${formatCurrency(despesaFeirasAlimentacao)} • Deslocamento ${formatCurrency(despesaFeirasDeslocamento)} • Outros ${formatCurrency(despesaFeirasOutros)}`);
     setText('dre-feiras-total-inline', formatCurrency(despesaFeirasTotal));
 
     const rows = [
-        ['Receita Bruta (PDV + Servi?os + Revenda)', receitaBruta, 'text-blue-700 font-semibold'],
+        ['Receita Bruta (PDV + Serviços + Revenda)', receitaBruta, 'text-blue-700 font-semibold'],
         ['(-) Custo dos produtos vendidos (PDV)', -custoProdutosVendidos, 'text-red-600'],
-        ['(-) Custos de servi?os realizados', -custoServicos, 'text-red-600'],
+        ['(-) Custos de serviços realizados', -custoServicos, 'text-red-600'],
         ['(-) Custo das vendas de revenda', -custoRevenda, 'text-red-600'],
         ['(-) Despesas de eventos (custo do evento)', -despesaFeirasPagamento, 'text-red-600'],
-        ['(-) Despesas de eventos (alimenta??o)', -despesaFeirasAlimentacao, 'text-red-600'],
+        ['(-) Despesas de eventos (alimentação)', -despesaFeirasAlimentacao, 'text-red-600'],
         ['(-) Despesas de eventos (deslocamento)', -despesaFeirasDeslocamento, 'text-red-600'],
         ['(-) Despesas de eventos (outros)', -despesaFeirasOutros, 'text-red-600'],
-        ['(=) Resultado L?quido', lucroLiquido, lucroLiquido >= 0 ? 'text-green-700 font-bold' : 'text-red-700 font-bold']
+        ['(=) Resultado Líquido', lucroLiquido, lucroLiquido >= 0 ? 'text-green-700 font-bold' : 'text-red-700 font-bold']
     ];
     const tbody = document.getElementById('dre-table-body');
     if (tbody) {
@@ -5842,7 +5849,7 @@ function renderDREDashboard() {
         'Serviços': custoServicos,
         'Revenda': custoRevenda,
         'Evento - Custo': despesaFeirasPagamento,
-        'Evento - Alimenta??o': despesaFeirasAlimentacao,
+        'Evento - Alimentação': despesaFeirasAlimentacao,
         'Evento - Deslocamento': despesaFeirasDeslocamento,
         'Evento - Outros': despesaFeirasOutros
     });
@@ -5872,7 +5879,7 @@ function renderDREClienteComparativo(sales) {
     sales.forEach(sale => {
         const id = sale.customerId != null && String(sale.customerId) !== '' ? String(sale.customerId) : 'sem-cliente';
         const nome = id === 'sem-cliente'
-            ? 'Sem cliente / n?o identificado'
+            ? 'Sem cliente / não identificado'
             : (customers.find(c => String(c.id) === id)?.name || `Cliente ${id}`);
         const cur = map.get(id) || { nome, faturamento: 0, custo: 0 };
         cur.faturamento += saleEffectiveAmount(sale);
@@ -5894,7 +5901,7 @@ function renderDREClienteComparativo(sales) {
     }
 
     if (rows.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="5" class="p-3 text-center text-gray-500">Sem dados no per?odo.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="5" class="p-3 text-center text-gray-500">Sem dados no período.</td></tr>';
         return;
     }
 
@@ -5922,7 +5929,7 @@ function renderDRECostChart(costMap) {
     if (total <= 0) {
         dreCostChart = new Chart(ctx, {
             type: 'doughnut',
-            data: { labels: ['Sem custos no per?odo'], datasets: [{ data: [1], backgroundColor: ['#e5e7eb'], borderWidth: 0 }] },
+            data: { labels: ['Sem custos no período'], datasets: [{ data: [1], backgroundColor: ['#e5e7eb'], borderWidth: 0 }] },
             options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' }, tooltip: { enabled: false } } }
         });
         return;
@@ -6063,7 +6070,7 @@ function renderDREBalanco({ sales, servicesInRange, resaleSalesInRange, feiraInR
     }
 
     if (lines.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="6" class="p-3 text-center text-gray-500">Sem custos no per?odo.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" class="p-3 text-center text-gray-500">Sem custos no período.</td></tr>';
     } else {
         tbody.innerHTML = lines.map(l => {
             const pct = totalDetalhado > 0 ? (l.valor / totalDetalhado) * 100 : 0;
@@ -7815,7 +7822,7 @@ safeAddListener('produto-form', 'submit', function(e) {
         }
     });
     safeAddListener('order-form', 'submit', handleOrderFormSubmit);
-    safeAddListener('order-form', 'reset', () => { setTimeout(resetOrderForm, 0); });
+    safeAddListener('order-form', 'reset', resetOrderForm);
     safeAddListener('order-cancel-edit-btn', 'click', resetOrderForm);
     safeAddListener('delivered-month-filter', 'change', renderDeliveredOrders);
     safeAddListener('delivered-year-filter', 'change', renderDeliveredOrders);
@@ -10367,6 +10374,9 @@ async function autoSaveDraft() {
         if (error) throw error;
     } catch (e) {
         console.error('Erro ao salvar rascunho no Supabase:', e);
+    } finally {
+        isAutoSaving = false;
+        if (indicator) indicator.classList.add('hidden');
     }
     lastAutoSaveState = state;
     const idx = rascunhos.findIndex(r => r.id === budget.id);
@@ -10376,9 +10386,6 @@ async function autoSaveDraft() {
         rascunhos.push(budget);
     }
     try { localStorage.setItem('orcamentoRascunhos', JSON.stringify(rascunhos)); } catch (err) { console.error(err); }
-    isAutoSaving = false;
-
-    if (indicator) indicator.classList.add('hidden');
 }
 
 function startAutoSave() {

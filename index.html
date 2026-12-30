@@ -878,7 +878,7 @@
             <div class="flex-grow overflow-y-auto pr-1 space-y-4">
                                 <div class="flex flex-wrap items-end gap-2 p-3 bg-[var(--bg-tertiary)] rounded-lg">
                     <div>
-                        <label class="block text-xs font-medium mb-1">M?s</label>
+                        <label class="block text-xs font-medium mb-1">Mês</label>
                         <select id="dre-month-select" class="border rounded-md p-2 bg-[var(--bg-secondary)] text-sm"></select>
                     </div>
                     <div>
@@ -890,7 +890,7 @@
                         <input type="date" id="dre-date-from" class="border rounded-md p-2 bg-[var(--bg-secondary)] text-sm">
                     </div>
                     <div>
-                        <label class="block text-xs font-medium mb-1">At?</label>
+                        <label class="block text-xs font-medium mb-1">Até</label>
                         <input type="date" id="dre-date-to" class="border rounded-md p-2 bg-[var(--bg-secondary)] text-sm">
                     </div>
                     <div>
@@ -907,7 +907,7 @@
                     </div>
                     <button id="dre-apply-btn" class="bg-emerald-600 text-white px-4 py-2 rounded hover:bg-emerald-700 text-sm font-semibold"><i class="fas fa-sync-alt mr-1"></i>Atualizar</button>
                     <button id="dre-clear-filters-btn" class="bg-gray-200 text-gray-800 px-4 py-2 rounded hover:bg-gray-300 text-sm font-semibold"><i class="fas fa-eraser mr-1"></i>Limpar</button>
-                    <p class="text-xs text-[var(--text-secondary)] ml-auto">Per?odo: <span id="dre-period-label" class="font-semibold"></span></p>
+                    <p class="text-xs text-[var(--text-secondary)] ml-auto">Período: <span id="dre-period-label" class="font-semibold"></span></p>
                 </div>
 
                 <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
@@ -935,7 +935,7 @@
 
                 <div class="grid grid-cols-1 xl:grid-cols-3 gap-4">
                     <div class="xl:col-span-2 bg-[var(--bg-tertiary)] p-4 rounded-lg border border-[var(--border-color)]">
-                        <h4 class="font-semibold mb-3">DRE do Per?odo</h4>
+                        <h4 class="font-semibold mb-3">DRE do Período</h4>
                         <div class="overflow-x-auto">
                             <table class="w-full text-sm">
                                 <tbody id="dre-table-body">
@@ -945,7 +945,7 @@
                         </div>
                     </div>
                     <div class="bg-[var(--bg-tertiary)] p-4 rounded-lg border border-[var(--border-color)]">
-                        <h4 class="font-semibold mb-3">Composi??o de Custos</h4>
+                        <h4 class="font-semibold mb-3">Composição de Custos</h4>
                         <div class="relative h-64 w-full">
                             <canvas id="dre-cost-chart"></canvas>
                         </div>
@@ -956,7 +956,7 @@
                     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
                         <div>
                             <h4 class="font-semibold">Balanço Detalhado de Custos (item a item)</h4>
-                            <p class="text-xs text-[var(--text-secondary)]">Cada custo do per?odo (PDV, serviços, revenda e eventos) listado individualmente com conferência contra o total do DRE.</p>
+                            <p class="text-xs text-[var(--text-secondary)]">Cada custo do período (PDV, serviços, revenda e eventos) listado individualmente com conferência contra o total do DRE.</p>
                         </div>
                         <div class="text-sm font-semibold">Total detalhado: <span id="dre-balanco-total" class="text-red-600">R$ 0,00</span></div>
                     </div>
@@ -968,13 +968,13 @@
                                     <th class="p-2">Data</th>
                                     <th class="p-2">Origem</th>
                                     <th class="p-2">Categoria</th>
-                                    <th class="p-2">Descri??o</th>
+                                    <th class="p-2">Descrição</th>
                                     <th class="p-2 text-right">Valor</th>
                                     <th class="p-2 text-right">% do total</th>
                                 </tr>
                             </thead>
                             <tbody id="dre-balanco-body">
-                                <tr><td colspan="6" class="p-3 text-center text-gray-500">Sem custos no per?odo.</td></tr>
+                                <tr><td colspan="6" class="p-3 text-center text-gray-500">Sem custos no período.</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -985,7 +985,7 @@
                     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
                         <div>
                             <h4 class="font-semibold">Comparativo por Cliente (Faturamento x Custo x Lucro)</h4>
-                            <p class="text-xs text-[var(--text-secondary)]">Baseado nas vendas PDV no per?odo/data do evento. Servi?os/revenda sem cliente n?o entram por cliente.</p>
+                            <p class="text-xs text-[var(--text-secondary)]">Baseado nas vendas PDV no período/data do evento. Serviços/revenda sem cliente não entram por cliente.</p>
                         </div>
                         <div class="text-xs text-[var(--text-secondary)]" id="dre-client-compare-note"></div>
                     </div>
@@ -1001,7 +1001,7 @@
                                 </tr>
                             </thead>
                             <tbody id="dre-client-compare-body">
-                                <tr><td colspan="5" class="p-3 text-center text-gray-500">Sem dados no per?odo.</td></tr>
+                                <tr><td colspan="5" class="p-3 text-center text-gray-500">Sem dados no período.</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -1012,13 +1012,13 @@
                     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
                         <div>
                             <h4 class="font-semibold">Custos de Eventos</h4>
-                            <p class="text-xs text-[var(--text-secondary)]">Lan?amentos salvos no banco de dados (Supabase) para an?lise de DRE.</p>
+                            <p class="text-xs text-[var(--text-secondary)]">Lançamentos salvos no banco de dados (Supabase) para análise de DRE.</p>
                         </div>
                         <div class="text-sm font-semibold">Total Eventos: <span id="dre-feiras-total-inline" class="text-amber-600">R$ 0,00</span></div>
                     </div>
                     <form id="dre-feira-form" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-8 gap-2 mb-3">
                         <div>
-                            <label class="block text-[11px] text-[var(--text-secondary)] mb-1">Data in?cio</label>
+                            <label class="block text-[11px] text-[var(--text-secondary)] mb-1">Data início</label>
                             <input type="date" id="dre-feira-data" class="w-full border rounded p-2 bg-[var(--bg-secondary)] text-sm" required>
                         </div>
                         <div>
@@ -1034,7 +1034,7 @@
                             <input type="number" id="dre-feira-pagamento" placeholder="0,00" step="0.01" min="0" class="w-full border rounded p-2 bg-[var(--bg-secondary)] text-sm">
                         </div>
                         <div>
-                            <label class="block text-[11px] text-[var(--text-secondary)] mb-1">Alimenta??o (R$)</label>
+                            <label class="block text-[11px] text-[var(--text-secondary)] mb-1">Alimentação (R$)</label>
                             <input type="number" id="dre-feira-alimentacao" placeholder="0,00" step="0.01" min="0" class="w-full border rounded p-2 bg-[var(--bg-secondary)] text-sm">
                         </div>
                         <div>
@@ -1046,7 +1046,7 @@
                             <input type="number" id="dre-feira-outros" placeholder="0,00" step="0.01" min="0" class="w-full border rounded p-2 bg-[var(--bg-secondary)] text-sm">
                         </div>
                         <div class="sm:col-span-2 lg:col-span-5">
-                            <label class="block text-[11px] text-[var(--text-secondary)] mb-1">Descri??o (outros)</label>
+                            <label class="block text-[11px] text-[var(--text-secondary)] mb-1">Descrição (outros)</label>
                             <input type="text" id="dre-feira-outros-descricao" placeholder="Ex.: material, hospedagem, taxa..." class="w-full border rounded p-2 bg-[var(--bg-secondary)] text-sm">
                         </div>
                         <div class="sm:col-span-2 lg:col-span-3 flex justify-end items-end">
@@ -1057,7 +1057,7 @@
                         <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
                             <div>
                                 <p class="text-xs font-semibold">Detalhamento de custos do evento (opcional)</p>
-                                <p class="text-[11px] text-[var(--text-secondary)]">Cada linha entra no balanço do DRE. Quando informados, os 4 valores acima s?o calculados pela soma dos itens de cada categoria.</p>
+                                <p class="text-[11px] text-[var(--text-secondary)]">Cada linha entra no balanço do DRE. Quando informados, os 4 valores acima são calculados pela soma dos itens de cada categoria.</p>
                             </div>
                             <button type="button" id="dre-feira-add-item-btn" class="bg-gray-200 text-gray-800 px-3 py-1 rounded hover:bg-gray-300 text-xs font-semibold"><i class="fas fa-plus mr-1"></i>Adicionar item</button>
                         </div>
@@ -1067,20 +1067,20 @@
                         <table class="w-full text-sm min-w-[980px]">
                             <thead>
                                 <tr class="border-b text-left">
-                                    <th class="p-2">Data in?cio</th>
+                                    <th class="p-2">Data início</th>
                                     <th class="p-2">Data fim</th>
                                     <th class="p-2">Nome evento</th>
                                     <th class="p-2 text-right">Custo evento</th>
-                                    <th class="p-2 text-right">Alimenta??o</th>
+                                    <th class="p-2 text-right">Alimentação</th>
                                     <th class="p-2 text-right">Deslocamento</th>
                                     <th class="p-2 text-right">Outros</th>
-                                    <th class="p-2">Descri??o</th>
+                                    <th class="p-2">Descrição</th>
                                     <th class="p-2 text-right">Total</th>
-                                    <th class="p-2 text-center">A??o</th>
+                                    <th class="p-2 text-center">Ação</th>
                                 </tr>
                             </thead>
                             <tbody id="dre-feiras-list">
-                                <tr><td colspan="10" class="p-3 text-center text-gray-500">Nenhum custo de evento lan?ado no per?odo.</td></tr>
+                                <tr><td colspan="10" class="p-3 text-center text-gray-500">Nenhum custo de evento lançado no período.</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -2241,6 +2241,6 @@
 <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-<script src="script.js?v=20261230-balanco-dre-custos"></script>
+<script src="script.js?v=20261230-fix-pedidos-orcamentos"></script>
 </body>
 </html>

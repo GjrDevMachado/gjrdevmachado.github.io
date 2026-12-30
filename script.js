@@ -58,6 +58,15 @@ function saveOrders() {
     localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(orders));
 }
 
+function normalizeFeiraCostItem(item) {
+    return {
+        id: item?.id,
+        categoria: ['evento', 'alimentacao', 'deslocamento', 'outros'].includes(item?.categoria) ? item.categoria : 'outros',
+        descricao: String(item?.descricao || '').trim(),
+        valor: parseFloat(item?.valor) || 0
+    };
+}
+
 function normalizeFeiraCost(row) {
     return {
         id: row.id,
@@ -68,7 +77,8 @@ function normalizeFeiraCost(row) {
         alimentacao: parseFloat(row.alimentacao ?? row.custo_alimentacao ?? 0) || 0,
         deslocamento: parseFloat(row.deslocamento ?? row.custo_deslocamento ?? 0) || 0,
         outros: parseFloat(row.outros ?? row.custo_outros ?? 0) || 0,
-        outrosDescricao: row.outrosDescricao || row.outros_descricao || row.descricao_outros || ''
+        outrosDescricao: row.outrosDescricao || row.outros_descricao || row.descricao_outros || '',
+        itens: Array.isArray(row.itens) ? row.itens.map(normalizeFeiraCostItem) : []
     };
 }
 
@@ -87,7 +97,23 @@ async function loadFeiraCosts() {
     try {
         const { data, error } = await supabaseClient.from('custos_eventos').select('*').order('data_inicio', { ascending: false }).order('id', { ascending: false });
         if (error) throw error;
-        feiraCosts = (data || []).map(normalizeFeiraCost);
+        const events = (data || []).map(normalizeFeiraCost);
+        const byId = new Map(events.map(ev => [String(ev.id), ev]));
+        try {
+            const { data: itensData, error: itensError } = await supabaseClient
+                .from('custos_eventos_itens')
+                .select('*')
+                .order('id', { ascending: true });
+            if (!itensError && Array.isArray(itensData)) {
+                itensData.forEach(item => {
+                    const ev = byId.get(String(item.evento_id));
+                    if (ev) ev.itens.push(normalizeFeiraCostItem(item));
+                });
+            }
+        } catch (itemErr) {
+            console.warn('Itens de custos de eventos indisponíveis.', itemErr?.message || itemErr);
+        }
+        feiraCosts = events;
         localStorage.setItem(FEIRA_COSTS_STORAGE_KEY, JSON.stringify(feiraCosts));
         return;
     } catch (e) {
@@ -5569,8 +5595,55 @@ async function openDREDashboardModal() {
     if (dateInput && !dateInput.value) dateInput.value = new Date().toISOString().slice(0,10);
     const endDateInput = document.getElementById('dre-feira-data-fim');
     if (endDateInput && !endDateInput.value) endDateInput.value = dateInput ? dateInput.value : '';
+    const itensContainer = document.getElementById('dre-feira-itens-container');
+    if (itensContainer && itensContainer.children.length === 0) addFeiraCostItemRow();
     renderDREDashboard();
     openModal('modal-dre-dashboard');
+}
+
+const DRE_FEIRA_CATEGORIAS = {
+    evento: 'Custo do evento',
+    alimentacao: 'Alimentação',
+    deslocamento: 'Deslocamento',
+    outros: 'Outros'
+};
+
+function addFeiraCostItemRow(categoria = 'evento', descricao = '', valor = 0) {
+    const container = document.getElementById('dre-feira-itens-container');
+    if (!container) return;
+    const safeDesc = String(descricao).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const row = document.createElement('div');
+    row.className = 'feira-item-row grid grid-cols-1 sm:grid-cols-12 gap-2 items-center';
+    row.innerHTML = `
+        <div class="sm:col-span-3">
+            <select class="feira-item-categoria w-full border rounded p-2 bg-[var(--bg-secondary)] text-sm">
+                ${Object.entries(DRE_FEIRA_CATEGORIAS).map(([key, label]) => `<option value="${key}" ${key === categoria ? 'selected' : ''}>${label}</option>`).join('')}
+            </select>
+        </div>
+        <div class="sm:col-span-6">
+            <input type="text" class="feira-item-descricao w-full border rounded p-2 bg-[var(--bg-secondary)] text-sm" placeholder="Descrição do custo" value="${safeDesc}">
+        </div>
+        <div class="sm:col-span-2">
+            <input type="number" step="0.01" min="0" class="feira-item-valor w-full border rounded p-2 bg-[var(--bg-secondary)] text-sm" placeholder="0,00" value="${valor > 0 ? Number(valor) : ''}">
+        </div>
+        <div class="sm:col-span-1 text-right">
+            <button type="button" class="remove-feira-item-btn text-red-500 hover:text-red-700 p-1" title="Remover item"><i class="fas fa-trash"></i></button>
+        </div>`;
+    container.appendChild(row);
+}
+
+function getFeiraFormItens() {
+    const rows = Array.from(document.querySelectorAll('#dre-feira-itens-container .feira-item-row'));
+    return rows.map(row => ({
+        categoria: row.querySelector('.feira-item-categoria')?.value || 'outros',
+        descricao: (row.querySelector('.feira-item-descricao')?.value || '').trim(),
+        valor: parseFloat(row.querySelector('.feira-item-valor')?.value) || 0
+    })).filter(item => item.valor > 0);
+}
+
+function clearFeiraFormItens() {
+    const container = document.getElementById('dre-feira-itens-container');
+    if (container) container.innerHTML = '';
 }
 
 async function handleAddFeiraCost(e) {
@@ -5578,11 +5651,19 @@ async function handleAddFeiraCost(e) {
     const date = document.getElementById('dre-feira-data')?.value;
     const endDate = document.getElementById('dre-feira-data-fim')?.value || date;
     const nome = (document.getElementById('dre-feira-nome')?.value || '').trim();
-    const pagamento = parseFloat(document.getElementById('dre-feira-pagamento')?.value) || 0;
-    const alimentacao = parseFloat(document.getElementById('dre-feira-alimentacao')?.value) || 0;
-    const deslocamento = parseFloat(document.getElementById('dre-feira-deslocamento')?.value) || 0;
-    const outros = parseFloat(document.getElementById('dre-feira-outros')?.value) || 0;
+    let pagamento = parseFloat(document.getElementById('dre-feira-pagamento')?.value) || 0;
+    let alimentacao = parseFloat(document.getElementById('dre-feira-alimentacao')?.value) || 0;
+    let deslocamento = parseFloat(document.getElementById('dre-feira-deslocamento')?.value) || 0;
+    let outros = parseFloat(document.getElementById('dre-feira-outros')?.value) || 0;
     const outrosDescricao = (document.getElementById('dre-feira-outros-descricao')?.value || '').trim();
+    const itens = getFeiraFormItens();
+    if (itens.length > 0) {
+        const sumBy = cat => itens.filter(i => i.categoria === cat).reduce((s, i) => s + i.valor, 0);
+        pagamento = sumBy('evento');
+        alimentacao = sumBy('alimentacao');
+        deslocamento = sumBy('deslocamento');
+        outros = sumBy('outros');
+    }
     if (!date || !nome) { showToast('Informe data inicial e nome do evento.', 'error'); return; }
     if (endDate && endDate < date) { showToast('Data fim n?o pode ser menor que a data in?cio.', 'error'); return; }
     if ([pagamento, alimentacao, deslocamento, outros].some(v => v < 0)) { showToast('Valores inv?lidos.', 'error'); return; }
@@ -5603,7 +5684,28 @@ async function handleAddFeiraCost(e) {
     try {
         const { data, error } = await supabaseClient.from('custos_eventos').insert([payload]).select('*').single();
         if (error) throw error;
-        const saved = normalizeFeiraCost(data || { ...payload, id: Date.now() });
+        const savedEvent = data || { ...payload, id: Date.now() };
+        let savedItens = [];
+        if (itens.length > 0) {
+            try {
+                const { data: itensSaved, error: itensError } = await supabaseClient
+                    .from('custos_eventos_itens')
+                    .insert(itens.map(i => ({
+                        evento_id: savedEvent.id,
+                        categoria: i.categoria,
+                        descricao: i.descricao,
+                        valor: i.valor
+                    })))
+                    .select('*');
+                if (itensError) throw itensError;
+                savedItens = (itensSaved || []).map(normalizeFeiraCostItem);
+            } catch (itemErr) {
+                console.error('Erro ao salvar itens de custo de evento:', itemErr);
+                savedItens = itens.map((i, idx) => ({ ...i, id: `local-${Date.now()}-${idx}` }));
+                showToast('Evento salvo, mas os itens detalhados n?o foram gravados no banco.', 'error');
+            }
+        }
+        const saved = normalizeFeiraCost({ ...savedEvent, itens: savedItens });
         feiraCosts.unshift(saved);
         saveFeiraCosts();
         const form = document.getElementById('dre-feira-form');
@@ -5614,6 +5716,7 @@ async function handleAddFeiraCost(e) {
             const df = document.getElementById('dre-feira-data-fim');
             if (df) df.value = endDate;
         }
+        clearFeiraFormItens();
         showToast('Custo de evento salvo no banco!', 'success');
         renderDREDashboard();
     } catch (err) {
@@ -5736,12 +5839,21 @@ function renderDREDashboard() {
     renderDREClienteComparativo(sales);
     renderDRECostChart({
         'Produtos PDV': custoProdutosVendidos,
-        'Servi?os': custoServicos,
+        'Serviços': custoServicos,
         'Revenda': custoRevenda,
         'Evento - Custo': despesaFeirasPagamento,
         'Evento - Alimenta??o': despesaFeirasAlimentacao,
         'Evento - Deslocamento': despesaFeirasDeslocamento,
         'Evento - Outros': despesaFeirasOutros
+    });
+    renderDREBalanco({
+        sales,
+        servicesInRange,
+        resaleSalesInRange,
+        feiraInRange,
+        receitaBruta,
+        custosTotais,
+        lucroLiquido
     });
 }
 
@@ -5828,6 +5940,151 @@ function renderDRECostChart(costMap) {
             }
         }
     });
+}
+
+function dreBalancoDateLabel(value) {
+    if (value == null || value === '') return '-';
+    const d = value instanceof Date ? value : (typeof value === 'number' ? new Date(value) : new Date(String(value) + 'T00:00:00'));
+    if (isNaN(d.getTime())) return '-';
+    return d.toLocaleDateString('pt-BR');
+}
+
+function dreBalancoSortKey(value) {
+    if (value == null || value === '') return 0;
+    const d = value instanceof Date ? value : (typeof value === 'number' ? new Date(value) : new Date(String(value) + 'T00:00:00'));
+    return isNaN(d.getTime()) ? 0 : d.getTime();
+}
+
+function renderDREBalanco({ sales, servicesInRange, resaleSalesInRange, feiraInRange, receitaBruta, custosTotais, lucroLiquido }) {
+    const tbody = document.getElementById('dre-balanco-body');
+    if (!tbody) return;
+
+    const escapeHtml = (str) => String(str == null ? '' : str)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const lines = [];
+    const push = (sortKey, date, origem, categoria, descricao, valor) => {
+        lines.push({ sortKey, date, origem, categoria, descricao, valor: Number(valor) || 0 });
+    };
+
+    (sales || []).forEach(sale => {
+        const date = dreBalancoDateLabel(sale.date);
+        const sortKey = dreBalancoSortKey(sale.date);
+        const items = Array.isArray(sale.items) ? sale.items : [];
+        if (items.length > 0) {
+            let sumItems = 0;
+            items.forEach(item => {
+                const qty = parseFloat(item.quantity) || 1;
+                const valor = (parseFloat(item.cost) || 0) * qty;
+                sumItems += valor;
+                push(sortKey, date, 'PDV', 'Produtos PDV',
+                    `${item.name || 'Produto'}${qty !== 1 ? ` (${qty}x)` : ''}`, valor);
+            });
+            const diff = (parseFloat(sale.cost) || 0) - sumItems;
+            if (Math.abs(diff) > 0.005) {
+                push(sortKey, date, 'PDV', 'Produtos PDV', 'Taxa / ajuste de venda', diff);
+            }
+        } else {
+            push(sortKey, date, 'PDV', 'Produtos PDV', `Venda #${sale.id || '-'}`, parseFloat(sale.cost) || 0);
+        }
+    });
+
+    (servicesInRange || []).forEach(st => {
+        const date = dreBalancoDateLabel(st.date);
+        const sortKey = dreBalancoSortKey(st.date);
+        const svcName = services.find(s => String(s.id) === String(st.serviceId))?.name || st.description || 'Serviço';
+        (Array.isArray(st.costs) ? st.costs : []).forEach(c => {
+            push(sortKey, date, 'Serviços', 'Serviços', `${svcName} — ${c.name || 'Custo'}`, parseFloat(c.value) || 0);
+        });
+    });
+
+    (resaleSalesInRange || []).forEach(pt => {
+        const date = dreBalancoDateLabel(pt.date);
+        const sortKey = dreBalancoSortKey(pt.date);
+        const expected = (parseFloat(pt.valor) || 0) - (parseFloat(pt.lucro) || 0);
+        const prodName = resaleProducts.find(p => String(p.id) === String(pt.productId))?.name || pt.description || 'Revenda';
+        const costs = Array.isArray(pt.costs) ? pt.costs : [];
+        if (costs.length > 0) {
+            let sumCosts = 0;
+            costs.forEach(c => {
+                const valor = parseFloat(c.value) || 0;
+                sumCosts += valor;
+                push(sortKey, date, 'Revenda', 'Revenda', `${prodName} — ${c.name || 'Custo'}`, valor);
+            });
+            const diff = expected - sumCosts;
+            if (Math.abs(diff) > 0.005) {
+                push(sortKey, date, 'Revenda', 'Revenda', `${prodName} — Ajuste de custo`, diff);
+            }
+        } else {
+            push(sortKey, date, 'Revenda', 'Revenda', prodName, expected);
+        }
+    });
+
+    (feiraInRange || []).forEach(f => {
+        const range = getFeiraDateRange(f);
+        const date = formatFeiraDateLabel(f);
+        const sortKey = range ? range.start.getTime() : 0;
+        const nome = f.nome || 'Evento';
+        const itens = Array.isArray(f.itens) ? f.itens.filter(i => (parseFloat(i.valor) || 0) > 0) : [];
+        if (itens.length > 0) {
+            itens.forEach(item => {
+                const cat = DRE_FEIRA_CATEGORIAS[item.categoria] || 'Outros';
+                const desc = [nome, item.descricao || cat].filter(Boolean).join(' — ');
+                push(sortKey, date, 'Eventos', cat, desc, parseFloat(item.valor) || 0);
+            });
+            const diff = getFeiraCostTotal(f) - itens.reduce((s, i) => s + (parseFloat(i.valor) || 0), 0);
+            if (Math.abs(diff) > 0.005) {
+                push(sortKey, date, 'Eventos', 'Eventos', `${nome} — Ajuste de totais`, diff);
+            }
+        } else {
+            const cats = [
+                ['evento', parseFloat(f.pagamento) || 0],
+                ['alimentacao', parseFloat(f.alimentacao) || 0],
+                ['deslocamento', parseFloat(f.deslocamento) || 0],
+                ['outros', parseFloat(f.outros) || 0]
+            ];
+            cats.forEach(([cat, valor]) => {
+                if (valor > 0) push(sortKey, date, 'Eventos', DRE_FEIRA_CATEGORIAS[cat], nome, valor);
+            });
+        }
+    });
+
+    lines.sort((a, b) => a.sortKey - b.sortKey || a.origem.localeCompare(b.origem, 'pt-BR'));
+    const totalDetalhado = lines.reduce((s, l) => s + l.valor, 0);
+    const setText = (id, value) => { const el = document.getElementById(id); if (el) el.textContent = value; };
+    setText('dre-balanco-total', formatCurrency(totalDetalhado));
+
+    const resumoEl = document.getElementById('dre-balanco-resumo');
+    if (resumoEl) {
+        const origens = ['PDV', 'Serviços', 'Revenda', 'Eventos'];
+        resumoEl.innerHTML = origens.map(o => {
+            const sub = lines.filter(l => l.origem === o).reduce((s, l) => s + l.valor, 0);
+            return `<span class="text-xs px-2 py-1 rounded bg-[var(--bg-secondary)] border border-[var(--border-color)]">${o}: <strong>${formatCurrency(sub)}</strong></span>`;
+        }).join('');
+    }
+
+    if (lines.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="p-3 text-center text-gray-500">Sem custos no per?odo.</td></tr>';
+    } else {
+        tbody.innerHTML = lines.map(l => {
+            const pct = totalDetalhado > 0 ? (l.valor / totalDetalhado) * 100 : 0;
+            return `<tr class="border-b border-[var(--border-color)] hover:bg-[var(--bg-primary)]">
+                <td class="p-2 whitespace-nowrap">${escapeHtml(l.date)}</td>
+                <td class="p-2">${escapeHtml(l.origem)}</td>
+                <td class="p-2">${escapeHtml(l.categoria)}</td>
+                <td class="p-2 text-[var(--text-secondary)]">${escapeHtml(l.descricao)}</td>
+                <td class="p-2 text-right ${l.valor < 0 ? 'text-amber-600' : 'text-red-600'} font-medium">${formatCurrency(l.valor)}</td>
+                <td class="p-2 text-right text-[var(--text-secondary)]">${pct.toFixed(1)}%</td>
+            </tr>`;
+        }).join('');
+    }
+
+    const diff = totalDetalhado - custosTotais;
+    const ok = Math.abs(diff) < 0.01;
+    const confEl = document.getElementById('dre-balanco-conferencia');
+    if (confEl) {
+        confEl.className = `text-xs mt-3 ${ok ? 'text-green-700' : 'text-red-600 font-semibold'}`;
+        confEl.textContent = `Conferência: ${formatCurrency(totalDetalhado)} (itens) - ${formatCurrency(custosTotais)} (Custos Totais do DRE) = ${formatCurrency(diff)} | Receita Bruta ${formatCurrency(receitaBruta)} - Custos ${formatCurrency(custosTotais)} = Resultado Líquido ${formatCurrency(lucroLiquido)}`;
+    }
 }
 
 // ===================================================================================
@@ -7646,6 +7903,12 @@ safeAddListener('produto-form', 'submit', function(e) {
         renderDREDashboard();
     });
     safeAddListener('dre-feira-form', 'submit', handleAddFeiraCost);
+    safeAddListener('dre-feira-add-item-btn', 'click', () => addFeiraCostItemRow());
+    safeAddListener('dre-feira-itens-container', 'click', (e) => {
+        const btn = e.target.closest('.remove-feira-item-btn');
+        if (!btn) return;
+        btn.closest('.feira-item-row')?.remove();
+    });
     safeAddListener('dre-feiras-list', 'click', (e) => {
         const btn = e.target.closest('.delete-feira-cost-btn');
         if (!btn) return;

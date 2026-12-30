@@ -955,6 +955,35 @@
                 <div class="bg-[var(--bg-tertiary)] p-4 rounded-lg border border-[var(--border-color)]">
                     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
                         <div>
+                            <h4 class="font-semibold">Balanço Detalhado de Custos (item a item)</h4>
+                            <p class="text-xs text-[var(--text-secondary)]">Cada custo do per?odo (PDV, serviços, revenda e eventos) listado individualmente com conferência contra o total do DRE.</p>
+                        </div>
+                        <div class="text-sm font-semibold">Total detalhado: <span id="dre-balanco-total" class="text-red-600">R$ 0,00</span></div>
+                    </div>
+                    <div id="dre-balanco-resumo" class="flex flex-wrap gap-2 mb-3"></div>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-sm min-w-[760px]">
+                            <thead>
+                                <tr class="border-b text-left">
+                                    <th class="p-2">Data</th>
+                                    <th class="p-2">Origem</th>
+                                    <th class="p-2">Categoria</th>
+                                    <th class="p-2">Descri??o</th>
+                                    <th class="p-2 text-right">Valor</th>
+                                    <th class="p-2 text-right">% do total</th>
+                                </tr>
+                            </thead>
+                            <tbody id="dre-balanco-body">
+                                <tr><td colspan="6" class="p-3 text-center text-gray-500">Sem custos no per?odo.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <p id="dre-balanco-conferencia" class="text-xs text-[var(--text-secondary)] mt-3"></p>
+                </div>
+
+                <div class="bg-[var(--bg-tertiary)] p-4 rounded-lg border border-[var(--border-color)]">
+                    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
+                        <div>
                             <h4 class="font-semibold">Comparativo por Cliente (Faturamento x Custo x Lucro)</h4>
                             <p class="text-xs text-[var(--text-secondary)]">Baseado nas vendas PDV no per?odo/data do evento. Servi?os/revenda sem cliente n?o entram por cliente.</p>
                         </div>
@@ -1024,6 +1053,16 @@
                             <button type="submit" class="bg-amber-600 text-white px-4 py-2 rounded hover:bg-amber-700 text-sm font-semibold w-full sm:w-auto"><i class="fas fa-plus mr-1"></i>Adicionar custo de evento</button>
                         </div>
                     </form>
+                    <div class="mb-3 p-3 rounded-lg border border-[var(--border-color)] bg-[var(--bg-secondary)]">
+                        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                            <div>
+                                <p class="text-xs font-semibold">Detalhamento de custos do evento (opcional)</p>
+                                <p class="text-[11px] text-[var(--text-secondary)]">Cada linha entra no balanço do DRE. Quando informados, os 4 valores acima s?o calculados pela soma dos itens de cada categoria.</p>
+                            </div>
+                            <button type="button" id="dre-feira-add-item-btn" class="bg-gray-200 text-gray-800 px-3 py-1 rounded hover:bg-gray-300 text-xs font-semibold"><i class="fas fa-plus mr-1"></i>Adicionar item</button>
+                        </div>
+                        <div id="dre-feira-itens-container" class="space-y-2"></div>
+                    </div>
                     <div class="overflow-x-auto">
                         <table class="w-full text-sm min-w-[980px]">
                             <thead>
@@ -2202,6 +2241,6 @@
 <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-<script src="script.js?v=20261228-preco-luz-dre"></script>
+<script src="script.js?v=20261230-balanco-dre-custos"></script>
 </body>
 </html>

@@ -329,6 +329,10 @@
                             <label class="block text-sm font-medium mb-1">Data de Entrega</label>
                             <input type="date" id="order-delivery-date" class="w-full border border-[var(--border-color)] rounded p-2 bg-[var(--bg-secondary)] text-sm">
                         </div>
+                        <div>
+                            <label class="block text-sm font-medium mb-1">Data Entrega Orçamento</label>
+                            <input type="date" id="order-budget-delivery-date" class="w-full border border-[var(--border-color)] rounded p-2 bg-[var(--bg-secondary)] text-sm">
+                        </div>
                         <div class="md:col-span-2 lg:col-span-4">
                             <label class="block text-sm font-medium mb-1">Descrição do Pedido</label>
                             <textarea id="order-description" rows="3" class="w-full border border-[var(--border-color)] rounded p-2 bg-[var(--bg-secondary)] text-sm" placeholder="Descreva o pedido/orçamento..." required></textarea>
@@ -455,10 +459,18 @@
                 <div class="grid grid-cols-1 xl:grid-cols-4 gap-4">
                     <div class="xl:col-span-3 space-y-4">
                         <div class="bg-[var(--bg-primary)] p-4 sm:p-6 rounded-lg shadow-md">
-                            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
+                            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 mb-4">
                                 <div>
                                     <label class="block text-sm font-medium mb-1">Data</label>
                                     <input type="date" id="orc-data" class="w-full border rounded p-2 bg-[var(--bg-secondary)]">
+                                </div>
+                                <div>
+                                    <label class="block text-sm font-medium mb-1">Data de Entrega</label>
+                                    <input type="date" id="orc-data-entrega" class="w-full border rounded p-2 bg-[var(--bg-secondary)]">
+                                </div>
+                                <div>
+                                    <label class="block text-sm font-medium mb-1">Data Entrega Orçamento</label>
+                                    <input type="date" id="orc-data-entrega-orcamento" class="w-full border rounded p-2 bg-[var(--bg-secondary)]">
                                 </div>
                                 <div>
                                     <label class="block text-sm font-medium mb-1">Cliente</label>

@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS pedidos (
     cliente_id BIGINT,
     data_entrada DATE,
     data_entrega DATE,
+    data_entrega_orcamento DATE,
     descricao TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'espera',
     created_at TIMESTAMPTZ DEFAULT now(),
@@ -14,6 +15,7 @@ CREATE TABLE IF NOT EXISTS pedidos (
 );
 
 ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS entregue_em TIMESTAMPTZ;
+ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS data_entrega_orcamento DATE;
 
 ALTER TABLE pedidos ENABLE ROW LEVEL SECURITY;
 

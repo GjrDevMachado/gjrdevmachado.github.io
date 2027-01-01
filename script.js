@@ -132,6 +132,7 @@ function normalizeOrder(row) {
         customerId: row.cliente_id ?? row.customerId ?? null,
         entryDate: row.data_entrada ?? row.entryDate ?? '',
         deliveryDate: row.data_entrega ?? row.deliveryDate ?? '',
+        budgetDeliveryDate: row.data_entrega_orcamento ?? row.budgetDeliveryDate ?? row.deliveryDateOrcamento ?? '',
         description: row.descricao ?? row.description ?? '',
         status: row.status || 'espera',
         createdAt: row.created_at ? new Date(row.created_at).getTime() : (row.createdAt || Date.now()),
@@ -161,6 +162,7 @@ async function persistOrderToSupabase(order) {
             cliente_id: order.customerId ? Number(order.customerId) : null,
             data_entrada: order.entryDate || null,
             data_entrega: order.deliveryDate || null,
+            data_entrega_orcamento: order.budgetDeliveryDate || null,
             descricao: order.description,
             status: order.status || 'espera',
             created_at: new Date(order.createdAt || Date.now()).toISOString(),
@@ -170,6 +172,10 @@ async function persistOrderToSupabase(order) {
         let { error } = await supabaseClient.from('pedidos').upsert(payload, { onConflict: 'id' });
         if (error && payload.entregue_em && (error.message || '').includes('entregue_em')) {
             delete payload.entregue_em;
+            ({ error } = await supabaseClient.from('pedidos').upsert(payload, { onConflict: 'id' }));
+        }
+        if (error && payload.data_entrega_orcamento && (error.message || '').includes('data_entrega_orcamento')) {
+            delete payload.data_entrega_orcamento;
             ({ error } = await supabaseClient.from('pedidos').upsert(payload, { onConflict: 'id' }));
         }
         if (error) throw error;
@@ -242,6 +248,7 @@ function renderOrders() {
         card.className += ' ' + borderColor;
         if (order._justMoved) { card.className += ' just-moved'; delete order._justMoved; }
         const delivery = order.deliveryDate ? formatDateBR(order.deliveryDate) : 'Sem data';
+        const budgetDelivery = order.budgetDeliveryDate ? formatDateBR(order.budgetDeliveryDate) : 'Sem data';
         const entry = order.entryDate ? formatDateBR(order.entryDate) : '-';
         const statusLabel = status === 'espera' ? 'Em espera' : status === 'producao' ? 'Em produção' : 'Pronto';
         const statusBadge = status === 'espera' ? 'bg-red-100 text-red-700' : status === 'producao' ? 'bg-yellow-100 text-yellow-800' : 'bg-green-100 text-green-700';
@@ -260,6 +267,7 @@ function renderOrders() {
                 <p><i class="fas fa-user w-4 mr-1 text-gray-400"></i>${escapeHtml(getOrderCustomerName(order.customerId))}</p>
                 <p><i class="fas fa-sign-in-alt w-4 mr-1 text-gray-400"></i>Entrada: <span class="text-gray-800">${entry}</span></p>
                 <p><i class="fas fa-truck w-4 mr-1 text-gray-400"></i>Entrega: <span class="font-semibold ${order.deliveryDate ? 'text-gray-900' : 'text-gray-400'}">${delivery}</span></p>
+                <p><i class="fas fa-file-invoice w-4 mr-1 text-gray-400"></i>Entrega Orç.: <span class="font-semibold ${order.budgetDeliveryDate ? 'text-gray-900' : 'text-gray-400'}">${budgetDelivery}</span></p>
             </div>
             <div class="mt-3 pt-2 border-t border-gray-100 flex items-center justify-between gap-2">
                 <span class="text-[11px] text-gray-400"><i class="fas fa-eye mr-1"></i>Clique para ver descrição</span>
@@ -372,6 +380,8 @@ function openEditOrder(orderId) {
     document.getElementById('order-customer-select').value = order.customerId ?? '';
     document.getElementById('order-entry-date').value = order.entryDate || '';
     document.getElementById('order-delivery-date').value = order.deliveryDate || '';
+    const budgetDelivery = document.getElementById('order-budget-delivery-date');
+    if (budgetDelivery) budgetDelivery.value = order.budgetDeliveryDate || '';
     document.getElementById('order-description').value = order.description || '';
     const submitBtn = document.getElementById('order-submit-btn');
     if (submitBtn) submitBtn.innerHTML = '<i class="fas fa-save mr-1"></i>Salvar Alterações';
@@ -388,6 +398,7 @@ async function handleOrderFormSubmit(e) {
     const customerId = document.getElementById('order-customer-select').value;
     const entryDate = document.getElementById('order-entry-date').value;
     const deliveryDate = document.getElementById('order-delivery-date').value;
+    const budgetDeliveryDate = document.getElementById('order-budget-delivery-date')?.value || '';
     const description = document.getElementById('order-description').value.trim();
     if (!description) { showToast('Informe a descrição do pedido.', 'error'); return; }
     if (!entryDate) { showToast('Informe a data de entrada.', 'error'); return; }
@@ -398,6 +409,7 @@ async function handleOrderFormSubmit(e) {
         order.customerId = customerId ? (isNaN(Number(customerId)) ? customerId : Number(customerId)) : null;
         order.entryDate = entryDate;
         order.deliveryDate = deliveryDate || '';
+        order.budgetDeliveryDate = budgetDeliveryDate || '';
         order.description = description;
         order.updatedAt = Date.now();
         order._justMoved = true;
@@ -414,6 +426,7 @@ async function handleOrderFormSubmit(e) {
         customerId: customerId ? (isNaN(Number(customerId)) ? customerId : Number(customerId)) : null,
         entryDate,
         deliveryDate: deliveryDate || '',
+        budgetDeliveryDate: budgetDeliveryDate || '',
         description,
         status: 'espera',
         createdAt: Date.now(),
@@ -474,6 +487,10 @@ function openOrderDetails(orderId) {
                 <div>
                     <p class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-1">Data de entrega</p>
                     <p class="text-gray-800 font-medium">${formatDateBR(order.deliveryDate)}</p>
+                </div>
+                <div>
+                    <p class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-1">Data entrega orçamento</p>
+                    <p class="text-gray-800 font-medium">${formatDateBR(order.budgetDeliveryDate)}</p>
                 </div>
             </div>
             ${deliveredDate ? `
@@ -656,7 +673,10 @@ async function loadOrcamentoDataFromSupabase() {
         const { data: orcamentosData } = await supabaseClient.from('orcamentos').select('*');
         if (orcamentosData && orcamentosData.length > 0) {
             savedBudgets = orcamentosData.map(b => ({
-                id: b.id, date: b.data, clienteName: b.cliente_nome,
+                id: b.id, date: b.data,
+                deliveryDate: b.data_entrega || '',
+                budgetDeliveryDate: b.data_entrega_orcamento || '',
+                clienteName: b.cliente_nome,
                 clienteId: b.cliente_id ? String(b.cliente_id) : '',
                 produto: b.produto, quantidade: parseFloat(b.quantidade),
                 custoTotal: parseFloat(b.custo_total), precoSugerido: parseFloat(b.preco_sugerido),
@@ -9965,9 +9985,13 @@ async function saveBudget() {
     const budgetId = editingBudgetId || Date.now();
     const produtoId = parseInt(document.getElementById('orc-produto-id').value) || null;
     const canalVenda = getCanalVendaFormData();
+    const deliveryDate = document.getElementById('orc-data-entrega')?.value || '';
+    const budgetDeliveryDate = document.getElementById('orc-data-entrega-orcamento')?.value || '';
     const budget = {
         id: budgetId,
         date: data,
+        deliveryDate,
+        budgetDeliveryDate,
         clienteId: clienteSelect.value || '',
         clienteName,
         produto: finalProduto,
@@ -10005,7 +10029,7 @@ async function saveBudget() {
     let sbError;
     try {
         const { error } = await supabaseClient.from('orcamentos').upsert([{
-            id: budget.id, data: budget.date, cliente_nome: budget.clienteName,
+            id: budget.id, data: budget.date, data_entrega: budget.deliveryDate || null, data_entrega_orcamento: budget.budgetDeliveryDate || null, cliente_nome: budget.clienteName,
             cliente_id: budget.clienteId ? parseInt(budget.clienteId) : null,
             produto: budget.produto, quantidade: budget.quantidade,
             custo_total: budget.custoTotal, preco_sugerido: budget.precoSugerido,
@@ -10042,8 +10066,8 @@ async function saveBudget() {
     } catch (e) {
         sbError = e;
     }
-    // Fallback: se as colunas custo_marketplace/valor_recebido nao existirem, tenta sem elas
-    if (sbError && (sbError.message?.includes('custo_marketplace') || sbError.message?.includes('valor_recebido'))) {
+    // Fallback: se colunas novas nao existirem, tenta sem elas
+    if (sbError && (sbError.message?.includes('custo_marketplace') || sbError.message?.includes('valor_recebido') || sbError.message?.includes('data_entrega_orcamento') || sbError.message?.includes('data_entrega'))) {
         try {
             const { error } = await supabaseClient.from('orcamentos').upsert([{
                 id: budget.id, data: budget.date, cliente_nome: budget.clienteName,
@@ -10207,6 +10231,10 @@ function resetBudgetForm() {
     document.getElementById('orc-cliente').value = '';
     const dataInput = document.getElementById('orc-data');
     if (dataInput) dataInput.value = localDateString();
+    const dataEntregaInput = document.getElementById('orc-data-entrega');
+    if (dataEntregaInput) dataEntregaInput.value = '';
+    const dataEntregaOrcInput = document.getElementById('orc-data-entrega-orcamento');
+    if (dataEntregaOrcInput) dataEntregaOrcInput.value = '';
     document.getElementById('orc-modo-calculo').value = 'grafica';
     const mpCheck = document.getElementById('orc-marketplace-check');
     if (mpCheck) mpCheck.checked = false;
@@ -10251,6 +10279,8 @@ function getFormState() {
         document.getElementById('orc-produto')?.value.trim() || '',
         document.getElementById('orc-cliente')?.value || '',
         document.getElementById('orc-data')?.value || '',
+        document.getElementById('orc-data-entrega')?.value || '',
+        document.getElementById('orc-data-entrega-orcamento')?.value || '',
         document.getElementById('orc-quantidade')?.value || '',
         document.getElementById('orc-modo-calculo')?.value || '',
         document.getElementById('orc-tempo-gasto')?.value || '',
@@ -10311,7 +10341,8 @@ async function autoSaveDraft() {
     if (!editingBudgetId) editingBudgetId = Date.now();
     const budget = {
         id: editingBudgetId,
-        date: data, clienteId: clienteSelect.value || '', clienteName, produto: finalProduto, produtoId, isKit, precoKit, quantidade: qtd,
+        date: data, deliveryDate: dataEntrega, budgetDeliveryDate: dataEntregaOrcamento,
+        clienteId: clienteSelect.value || '', clienteName, produto: finalProduto, produtoId, isKit, precoKit, quantidade: qtd,
         canalVenda: getCanalVendaFormData(),
         tempoGasto, valorHora, margem, taxa, taxaFixa,
         aluguel, internet, mei, outros, horasDia, diasMes,
@@ -10481,6 +10512,10 @@ function loadBudget(id) {
     if (!budget) budget = rascunhos.find(r => r.id === id);
     if (!budget) { showToast('Orçamento não encontrado!', 'error'); return; }
     document.getElementById('orc-data').value = budget.date;
+    const orcEntrega = document.getElementById('orc-data-entrega');
+    if (orcEntrega) orcEntrega.value = budget.deliveryDate || '';
+    const orcEntregaOrc = document.getElementById('orc-data-entrega-orcamento');
+    if (orcEntregaOrc) orcEntregaOrc.value = budget.budgetDeliveryDate || '';
     const clienteSelect = document.getElementById('orc-cliente');
     if (clienteSelect) clienteSelect.value = budget.clienteId || '';
     const kitCheck = document.getElementById('orc-kit-check');
@@ -10554,6 +10589,10 @@ function copyBudget(id) {
     if (!budget) { showToast('Orçamento não encontrado!', 'error'); return; }
     resetBudgetForm();
     document.getElementById('orc-data').value = localDateString();
+    const copyEntrega = document.getElementById('orc-data-entrega');
+    if (copyEntrega) copyEntrega.value = budget.deliveryDate || '';
+    const copyEntregaOrc = document.getElementById('orc-data-entrega-orcamento');
+    if (copyEntregaOrc) copyEntregaOrc.value = budget.budgetDeliveryDate || '';
     const clienteSelect = document.getElementById('orc-cliente');
     if (clienteSelect) clienteSelect.value = budget.clienteId || '';
     const kitCheck = document.getElementById('orc-kit-check');

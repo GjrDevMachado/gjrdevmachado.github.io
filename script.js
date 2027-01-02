@@ -8246,7 +8246,8 @@ safeAddListener('produto-form', 'submit', function(e) {
                     const isKit = b.isKit || b.produto?.startsWith('KIT - ');
                     const qtd = isKit ? 1 : (b.quantidade || 1);
                     const precoProd = isKit ? b.precoFinal : (b.precoFinal / qtd);
-                    const custoComTaxaTotal = b.custoTotal + (b.custoMarketplace ? (isMarketplaceMode(b.modoCalculo) ? (b.precoFinal * (b.taxa || 0) / 100 + (b.taxaFixa || 0)) : 0) : 0);
+                    const custoMpTotal = isMarketplaceMode(b.modoCalculo) ? ((b.precoFinal * (b.taxa || 0) / 100) + (b.taxaFixa || 0)) : 0;
+                    const custoComTaxaTotal = b.custoTotal + custoMpTotal;
                     const custoProd = isKit ? custoComTaxaTotal : (custoComTaxaTotal / qtd);
                     await addProduct(b.produto, precoProd, custoProd, 1, '', b.modoCalculo);
                     const novo = products.find(p => p.name.toLowerCase() === b.produto.toLowerCase());
@@ -9641,12 +9642,12 @@ function calculateBudget() {
     const custoComTaxa = custoTotal + custoMarketplace;
     const valorRecebido = precoBaseMp - custoMarketplace;
     const lucro = valorRecebido - custoTotal;
-    const custoUnidade = custoTotal / qtd;
-    const vendaUnidade = precoFinal / qtd;
+    const custoUnidade = custoComTaxa / qtd;
+    const vendaUnidade = precoBaseMp / qtd;
     const lucroUnidade = lucro / qtd;
     const precoExibido = precoFinal > 0 ? precoFinal : precoSugerido;
-    const markupFator = custoTotal > 0 ? (lucro / custoTotal) * 100 : 0;
-    const margemLucro = valorRecebido > 0 ? (lucro / valorRecebido) * 100 : 0;
+    const markupFator = custoComTaxa > 0 ? (lucro / custoComTaxa) * 100 : 0;
+    const margemLucro = precoBaseMp > 0 ? (lucro / precoBaseMp) * 100 : 0;
 
     document.getElementById('orc-result-materiais').textContent = formatCurrency(custoMateriais);
     document.getElementById('orc-result-maquinas').textContent = formatCurrency(custoMaquinas);
